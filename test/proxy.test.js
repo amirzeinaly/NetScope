@@ -19,7 +19,9 @@ import { createPorts, createTunnel } from '../src/ports.js';
 import { createProxy } from '../src/proxy.js';
 import { checkRules } from '../src/rules.js';
 import { SNIPPETS } from '../public/snippets.js';
-import { formatJson, parseLines, textLines } from '../public/json.js';
+import { formatJson, formatXml, Lines, prepare } from '../public/json.js';
+import { parseQuery } from '../public/query.js';
+import { describe } from '../public/entry.js';
 
 let ca, upstreamCA, upstream, proxy, plain, wss;
 const waiting = [], ports = createPorts();
@@ -491,16 +493,77 @@ test('quotes shell commands, and never mounts the private key into containers', 
   assert.ok(mounts.every((m) => /(ca\.pem|bundle\.pem|truststore\.jks):ro"$/.test(m)));
 });
 
+test('reports real phases and leaves out what it cannot measure', async () => {
+  proxy.setRules([rule({ pattern: '/phases', action: 'transformRequest', delay: 150 })]);
+  await send('/phases');
+  const { phases, duration, protocol, statusText } = await entry('/phases'), sum = Object.values(phases).reduce((a, b) => a + (b ?? 0), 0);
+  assert.ok(phases.held >= 150 && phases.wait >= 0 && phases.receive >= 0, JSON.stringify(phases));
+  assert.ok(Math.abs(sum - duration) < 60, `${sum} against ${duration}`);
+  assert.deepEqual([phases.dns, protocol, statusText], [undefined, 'HTTP/1.1', 'OK']);
+});
+
+test('keeps HAR phases, header case and duplicates', () => {
+  const headers = [{ name: 'X-Multi', value: '1' }, { name: 'X-Multi', value: '2' }];
+  proxy.importHar({ log: { entries: [{ startedDateTime: '2026-01-01T00:00:00Z', time: 100, timings: { blocked: -1, dns: 5, connect: 30, ssl: 20, send: 1, wait: 60, receive: 4 }, request: { method: 'GET', url: 'https://a.test/', headers }, response: { status: 200, headers, content: { size: 9000 } } }] } });
+  const e = proxy.detail(proxy.list()[0].id);
+  assert.deepEqual([e.phases.dns, e.phases.connect, e.phases.tls, e.phases.blocked], [5, 10, 20, undefined]);
+  assert.deepEqual(e.request.raw, [['X-Multi', '1'], ['X-Multi', '2']]);
+  assert.deepEqual([e.response.unavailable, e.response.size], [true, 9000]);
+  const [out] = JSON.parse([...proxy.harChunks()].join('')).log.entries;
+  assert.deepEqual([out.timings.connect, out.timings.ssl, out.timings.blocked, out.request.headers], [30, 20, -1, headers]);
+});
+
+test('searches headers and bodies', async () => {
+  await send('/s1', { method: 'POST', headers: { 'x-test': 'Findme' }, body: 'NEEDLE one' });
+  await send('/s2', { method: 'POST', body: 'two' });
+  const [one, two] = [(await entry('/s1')).id, (await entry('/s2')).id], ids = async (q) => (await proxy.search(q)).ids;
+  assert.deepEqual([await ids({ header: 'findme' }), await ids({ request: 'needle' }), await ids({ response: '/s2' }), await ids({ request: 'two', response: '/s1' })], [[one], [one], [two], []]);
+  assert.deepEqual(await ids({ request: 'needle', ids: [two] }), []);
+});
+
+test('drops the oldest bodies first, then the oldest requests', async () => {
+  const small = await createProxy({ ca, port: undefined, maxStoredBytes: 1000, maxEntries: 5 });
+  const har = (i, text) => ({ request: { method: 'GET', url: `https://a.test/${i}` }, response: { status: 200, content: { text } } });
+  small.importHar({ log: { entries: [1, 2, 3].map((i) => har(i, 'x'.repeat(400))) } });
+  assert.deepEqual(small.list().map((e) => small.detail(e.id).response.unavailable), [true, undefined, undefined]);
+  small.importHar({ log: { entries: [4, 5, 6, 7].map((i) => har(i, 'y')) } });
+  assert.deepEqual(small.list().map((e) => [e.n, new URL(e.url).pathname]), [[3, '/3'], [4, '/4'], [5, '/5'], [6, '/6'], [7, '/7']]);
+  await small.stop();
+});
+
 test('shows JSON exactly as sent, with paths and blocks', () => {
-  const text = formatJson('{"price":100.00,"id":12345678901234567890,"a b":[{"x":"},{"},1e-7],"empty":{},"نام":"سلام, دنیا"}');
+  const source = '{"price":100.00,"id":12345678901234567890,"a b":[{"x":"},{"},1e-7],"empty":{},"نام":"سلام, دنیا"}', { text, index, format } = prepare(source, 'json'), lines = new Lines(text, index);
+  const at = (part) => { for (let i = 0; i < lines.length; i++) if (lines.at(i).includes(part)) return i; };
   for (const exact of ['100.00', '12345678901234567890', '1e-7']) assert.ok(text.includes(exact));
-  const lines = parseLines(text), at = (part) => lines.find((l) => l.text.includes(part));
-  assert.equal(lines.map((l) => l.text).join('\n'), text);
-  assert.deepEqual([at('100.00').path, at('"x"').path, at('1e-7').path, at('سلام').path], ['$.price', '$["a b"][0].x', '$["a b"][1]', '$["نام"]']);
-  assert.deepEqual([at('سلام').value, at('"empty"').value, at('"empty"').end], ['"سلام, دنیا"', '{}', undefined]);
-  assert.deepEqual([lines[0].end, lines[0].count, at('"a b"').count], [lines.length - 1, 5, 2]);
+  assert.equal(format, 'json');
+  assert.equal(Array.from({ length: lines.length }, (_, i) => lines.at(i)).join('\n'), text);
+  assert.deepEqual(['100.00', '"x"', '1e-7', 'سلام'].map((p) => lines.path(at(p))), ['$.price', '$["a b"][0].x', '$["a b"][1]', '$["نام"]']);
+  assert.deepEqual([lines.parts(at('سلام')).value, lines.parts(at('"empty"')).value, lines.end(at('"empty"'))], ['"سلام, دنیا"', '{}', -1]);
+  assert.deepEqual([lines.end(0), lines.children(0), lines.children(at('"a b"')), lines.start(lines.length - 1)], [lines.length - 1, 5, 2, 0]);
+  assert.equal(lines.start(lines.end(at('"a b"'))), at('"a b"'));
+  assert.equal(formatJson(lines.value(at('"a b"'))), formatJson('[{"x":"},{"},1e-7]'));
+  assert.equal(lines.value(at('سلام')), 'سلام, دنیا');
   assert.equal(formatJson('not json'), undefined);
-  assert.equal(textLines('a'.repeat(4500)).length, 3);
+});
+
+test('falls back to plain text, keeps every character and formats XML', () => {
+  const broken = `{"a": 1,\n${'x'.repeat(4500)}\n`, { text, index, format } = prepare(broken, 'json'), lines = new Lines(text, index);
+  assert.deepEqual([format, text, lines.length], ['text', broken, 5]);
+  assert.equal(lines.at(1).length, 2000);
+  assert.equal(formatXml('<a><b k="1">سلام</b><c/><d></d></a>'), '<a>\n  <b k="1">سلام</b>\n  <c/>\n  <d></d>\n</a>');
+  assert.equal(formatXml('plain'), undefined);
+});
+
+test('understands the search language', () => {
+  const e = (o) => describe({ id: 'x', kind: 'http', method: 'GET', url: 'https://api.bit24.test/wallet/total?coin=btc', status: 200, duration: 1500, size: 200_000, type: 'application/json', source: { device: 'Android 15' }, ...o });
+  const ok = (q, o, answers) => parseQuery(q).test(e(o), answers);
+  for (const q of ['', 'wallet btc', '-errors', 'method:get', 'status:200', 'status:2xx', 'status:>=200', 'host:bit24', 'path:/wallet', 'query:coin=btc', 'type:json', 'duration:>1000ms', 'duration:>1.2s', 'size:>100kb', 'source:android', '-is:failed', '-is:tls', 'is:slow', 'host:"api.bit24"', '200']) assert.ok(ok(q), q);
+  for (const q of ['-wallet', 'method:post', 'status:4xx', 'duration:<1s', 'size:>1mb', 'is:failed', 'is:nonsense', 'localhost:8080']) assert.ok(!ok(q), q);
+  assert.ok(ok('localhost:8080', { url: 'http://localhost:8080/a' }));
+  assert.ok(ok('is:failed status:5xx', { status: 503 }) && ok('is:tls', { kind: 'tls', status: undefined }));
+  const answers = new Map([['response:needle', new Set(['x'])]]);
+  assert.ok(ok('body:needle', {}, answers) && !ok('-body:needle', {}, answers) && !ok('header:needle', {}, answers));
+  assert.deepEqual(parseQuery('body:Needle wallet').remote[0].keys.map((k) => k.where), ['request', 'response']);
 });
 
 test('android certificate name matches openssl', (t) => {

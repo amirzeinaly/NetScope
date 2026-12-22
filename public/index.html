@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#11141a">
 <title>NetScope</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" type="module"></script>
 </head>
 <body>
-<nav id="side" aria-label="Sections"></nav>
+<header id="title"></header>
+<nav id="side" aria-label="Pages"></nav>
 <main id="traffic" class="view"><section id="requests" aria-label="Requests"></section><div class="divider" role="separator" tabindex="0" aria-label="Resize panels"></div><section id="inspector" aria-label="Request details"></section></main>
 <main id="rules" class="view page" hidden></main>
 <main id="send" class="view" hidden></main>
@@ -17,5 +19,6 @@
 <footer id="status"></footer>
 <div id="toasts" aria-live="polite"></div>
 <dialog id="dialog"></dialog>
+<dialog id="palette" class="palette" aria-label="Commands"></dialog>
 </body>
 </html>

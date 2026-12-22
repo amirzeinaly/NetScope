@@ -30,4 +30,9 @@ function ktor({ method, url, request }) {
     ...(request.text ? [`    setBody(${kotlin(request.text)})`] : []), '}', 'println("${response.status} ${response.bodyAsText()}")'].join('\n');
 }
 
-export const SNIPPETS = { cURL: curl, 'Kotlin OkHttp': okhttp, 'Kotlin Ktor': ktor };
+function fetchCode({ method, url, request }) {
+  const headers = Object.fromEntries(headerList(request, KOTLIN_SKIP).map(([k, v]) => [k, v])), body = request.text && !['GET', 'HEAD'].includes(method) ? { body: request.text } : {};
+  return `const response = await fetch(${JSON.stringify(url)}, ${JSON.stringify({ method, headers, ...body }, null, 2)});\nconsole.log(response.status, await response.text());`;
+}
+
+export const SNIPPETS = { cURL: curl, Fetch: fetchCode, 'Kotlin OkHttp': okhttp, 'Kotlin Ktor': ktor };

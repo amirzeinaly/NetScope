@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -20,9 +21,26 @@ const rulesFile = join(dataDir, 'rules.json');
 const ca = await loadCA(dataDir);
 const ports = createPorts();
 const wss = new WebSocketServer({ noServer: true });
-const broadcast = (event) => {
-  for (const client of wss.clients) client.send(JSON.stringify(event));
+// Busy traffic changes thousands of times a second. The page gets the latest state of each request a few times a second.
+const BATCH_MS = 60;
+let changedEntries = new Map(), removedIds = [], flushing;
+const publish = (event) => {
+  const text = JSON.stringify(event);
+  for (const client of wss.clients) client.send(text);
 };
+function flush() {
+  flushing = undefined;
+  const event = { type: 'batch', entries: [...changedEntries.values()], removed: removedIds };
+  changedEntries = new Map();
+  removedIds = [];
+  publish(event);
+}
+function broadcast(event) {
+  if (event.type === 'entry') changedEntries.set(event.entry.id, event.entry);
+  else if (event.type === 'removed') { changedEntries.delete(event.id); removedIds.push(event.id); }
+  else return publish(event);
+  flushing ??= setTimeout(flush, BATCH_MS);
+}
 const settingsFile = join(dataDir, 'settings.json');
 let network = checkNetwork(existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, 'utf8')) : {});
 try {
@@ -67,6 +85,8 @@ const api = {
   'POST /api/clear': () => proxy.clear(),
   'POST /api/remove': ({ ids }) => { for (const id of ids) proxy.remove(id); },
   'POST /api/pin': ({ id, pinned }) => proxy.pin(id, !!pinned),
+  'POST /api/search': (terms) => proxy.search(terms),
+  'POST /api/har': ({ ids }) => proxy.har(ids),
   'POST /api/import': (har) => proxy.importHar(har),
   'POST /api/pause': ({ paused }) => proxy.setPaused(!!paused),
   'POST /api/resume': ({ id, edit }) => ({ ok: proxy.resume(id, edit) }),
@@ -91,7 +111,7 @@ const publicFiles = readdirSync(join(root, 'public'));
 // Captured bytes are always sent as an opaque download: with their own type they could run as a page of this origin.
 const downloads = {
   '/api/body': (query) => [proxy.body(query.get('id'), query.get('part')), 'body.bin'],
-  '/api/har': () => [JSON.stringify(proxy.har()), 'netscope.har'],
+  '/api/har': () => [Readable.from(proxy.harChunks()), 'netscope.har'],
 };
 
 // Captured traffic holds login tokens: only this machine's own page may read it (blocks other sites and DNS rebinding).
@@ -114,7 +134,14 @@ const ui = http.createServer(async (req, res) => {
   if (req.method === 'GET' && Object.hasOwn(downloads, pathname)) {
     const [content, name] = downloads[pathname](searchParams);
     if (content === undefined) return res.writeHead(404).end();
-    return res.writeHead(200, { ...headers, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` }).end(content);
+    res.writeHead(200, { ...headers, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` });
+    return content instanceof Readable ? content.pipe(res) : res.end(content);
+  }
+  if (req.method === 'GET' && pathname === '/api/preview') {
+    // Captured pages are shown without scripts, network access or this page's origin.
+    const html = proxy.body(searchParams.get('id'), 'response');
+    if (!html) return res.writeHead(404).end();
+    return res.writeHead(200, { ...headers, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:" }).end(html);
   }
   const key = `${req.method} ${pathname}`;
   if (!Object.hasOwn(api, key)) return res.writeHead(404).end();

@@ -3,8 +3,9 @@ import { $, btn, el, icon, toast } from './ui.js';
 import { call, openDialog } from './lib.js';
 
 const list = el('div', { className: 'lines' });
-let onCount;
-const state = (color, name, text) => el('span', { className: `badge ${color} words` }, icon(name), text);
+let onCount, known = [];
+export const deviceList = () => known;
+const state = (color, name, text) => el('span', { className: `state ${color}` }, icon(name), text);
 const manual = () => el('ol', { className: 'steps' }, el('li', { textContent: 'NetScope could not get root access. Search for “CA certificate” in the device settings.' }),
   el('li', {}, 'Tap Install anyway and choose this file: ', el('span', { className: 'mono', textContent: 'Download/netscope-ca.crt' })), el('li', { textContent: 'Force stop the app and reopen it. Only apps that trust user certificates can be read, such as debug builds.' }),
   el('li', { textContent: 'If the device has Magisk, grant root to Shell and reconnect to install the certificate automatically.' }));
@@ -31,8 +32,9 @@ async function chooseApps(d) {
 
 export async function renderDevices() {
   const devices = await call('GET', 'devices'), connected = devices.filter((d) => d.connected), ready = (d) => d.status === 'device';
+  known = devices;
   onCount(connected.length, connected.some((d) => d.cert !== 'system'));
-  list.replaceChildren(...devices.map((d) => sourceLine('phone', d.model.replaceAll('_', ' '), [el('span', { className: 'mono', textContent: ready(d) ? d.serial : `${d.serial} (${d.status})` }), d.connected && el('span', { textContent: `  ${d.apps.length ? d.apps.join(', ') : 'All apps'}` }), d.connected && d.cert !== 'system' && manual()],
+  list.replaceChildren(...devices.map((d) => sourceLine('phone', d.model.replaceAll('_', ' '), [el('span', { className: 'mono', textContent: ready(d) ? d.serial : `${d.serial} (${d.status})` }), d.connected && el('span', { className: 'small', textContent: `  ${d.apps.length ? d.apps.join(', ') : 'All apps'}` }), d.connected && d.cert !== 'system' && manual()],
     d.connected && (d.cert === 'system' ? state('ok', 'check', 'Connected') : state('warn', 'alert', 'Install the certificate')),
     btn(d.connected ? 'Change apps' : 'Choose apps', () => chooseApps(d), { disabled: !ready(d) }),
     d.connected ? btn('Disconnect', async () => { await call('POST', 'disconnect', { serial: d.serial }); toast('Disconnected. Traffic takes its normal route again.'); await renderDevices(); }) : btn('Connect', () => connect(d), { className: 'btn primary', disabled: !ready(d) }))));
@@ -43,5 +45,5 @@ export function initDevices(count) {
   $('sources').append(el('div', { className: 'wrapper' }, el('h1', { textContent: 'Sources' }),
     el('section', {}, el('div', { className: 'bar grouphead' }, el('h2', { className: 'grow', textContent: 'Android devices' }), btn([icon('resend'), 'Refresh'], renderDevices, { className: 'btn ghost' })), list, el('p', { className: 'dim small', textContent: 'Connect captures the whole device, Choose apps only what you pick. Disconnect when you are done.' })),
     el('section', {}, el('div', { className: 'bar grouphead' }, el('h2', { textContent: 'This computer' })), computerSources())));
-  renderDevices().catch((err) => list.replaceChildren(el('p', { className: 'bad', textContent: err.message })));
+  renderDevices().catch((err) => list.replaceChildren(el('div', { className: 'empty' }, icon('alert'), el('strong', { textContent: 'Could not list the devices' }), el('p', { textContent: err.message }), btn('Try again', renderDevices))));
 }

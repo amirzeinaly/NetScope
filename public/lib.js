@@ -51,6 +51,13 @@ export function openDialog(title, fields, submitText, onSubmit) {
   dialog.showModal();
 }
 
-// What the user prefers about the workspace, kept between runs.
-export const prefs = { tab: 'Response', Request: 'Body', Response: 'Body', split: false, layout: 'side', solo: false, wrap: false, headerWrap: true, tls: 'group', ...store.get('prefs', {}) };
-export const remember = (change) => { Object.assign(prefs, change); store.set('prefs', prefs); };
+// What the user prefers about the workspace, kept between runs. Never anything from the traffic itself.
+const DEFAULTS = { tab: 'Response', body: 'Pretty', part: 'Body', split: false, layout: 'side', solo: false, sidebar: true, wrap: false, textSize: 13, headerWrap: true, rawHeaders: false, closed: [], encoded: false, tls: 'group', follow: true, quick: 'all', filters: {}, recent: [] };
+export const prefs = { ...DEFAULTS, ...store.get('workspace', {}) };
+// On a Persian or other non-Latin keyboard, the key's place says which shortcut is meant.
+export const letter = (e) => (/^[ -~]*$/.test(e.key) ? e.key : e.code.replace(/^Key/, '')).toLowerCase();
+export const remember = (change) => { Object.assign(prefs, change); store.set('workspace', prefs); };
+export function forgetPreferences() {
+  for (const key of ['workspace', 'columns', 'order', 'split', 'key', 'theme']) store.set(key, undefined);
+  location.reload();
+}

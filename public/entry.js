@@ -1,38 +1,41 @@
-import { el, icon } from './ui.js';
-
-// How a captured request is described everywhere in the interface.
-export const SLOW = 1000;
-export const TYPES = { json: 'JSON', image: 'Image', html: 'HTML', js: 'JavaScript', css: 'CSS', ws: 'WebSocket', tunnel: 'Not decrypted', failed: 'Failed', other: 'Other' };
-export const STATUSES = ['2xx', '3xx', '4xx', '5xx', 'Failed', 'Pending', 'Paused', 'Blocked', 'Tunnel', 'Modified', 'Pinned'];
-export const METHOD_COLOR = { GET: 'ok', POST: 'info', PUT: 'orange', PATCH: 'violet', DELETE: 'bad' };
+// How a captured request is described everywhere in the interface. No page access here, so the tests can use it.
+export const SLOW = 1000, VERY_SLOW = 10_000;
+export const TYPES = { json: 'JSON', html: 'HTML', js: 'JavaScript', css: 'CSS', image: 'Image', xml: 'XML', font: 'Font', media: 'Media', text: 'Text', ws: 'WebSocket', tls: 'TLS', other: 'Other' };
+export const STATUSES = ['1xx', '2xx', '3xx', '4xx', '5xx', 'Failed', 'Pending', 'Paused', 'Blocked', 'Tunnel'];
+export const METHOD_COLOR = { GET: 'ok', POST: 'info', PUT: 'orange', PATCH: 'violet', DELETE: 'bad', HEAD: 'cyan' };
 export const TLS_ERRORS = {
   'cert-rejected': 'Certificate rejected', closed: 'TLS closed by the app', reset: 'TLS reset by the app', 'no-shared-cipher': 'No shared TLS cipher', 'handshake-timeout': 'TLS handshake timed out',
 };
 export const sourceName = (e) => e.imported ? 'Imported' : e.source ? [e.source.app, e.source.device].filter(Boolean).join(' · ') : 'This computer';
-export const isError = (e) => e.kind === 'tls' || !!e.error || e.status >= 400;
 
-function category(e) {
-  if (e.kind === 'ws' || e.kind === 'tunnel') return e.kind;
-  if (e.kind === 'tls' || e.error) return 'failed';
-  return ['json', 'image', 'html', 'css'].find((k) => e.type?.includes(k)) ?? (/(java|ecma)script/.test(e.type) ? 'js' : 'other');
+const BY_MIME = [[/json/, 'json'], [/html/, 'html'], [/(java|ecma)script/, 'js'], [/css/, 'css'], [/^image\//, 'image'], [/xml/, 'xml'], [/^font\/|font-|opentype|woff/, 'font'], [/^(audio|video)\/|mpegurl|dash\+xml/, 'media'], [/^text\//, 'text']];
+const BY_NAME = { js: 'js', mjs: 'js', css: 'css', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image', ico: 'image', woff: 'font', woff2: 'font', ttf: 'font', otf: 'font', mp4: 'media', webm: 'media', mp3: 'media', m3u8: 'media', json: 'json', xml: 'xml', html: 'html' };
+function category(e, name) {
+  if (e.kind === 'ws') return 'ws';
+  if (e.kind === 'tls' || e.kind === 'tunnel') return 'tls';
+  if (e.type) return BY_MIME.find(([test]) => test.test(e.type))?.[1] ?? 'other';
+  return BY_NAME[/\.(\w+)$/.exec(name)?.[1].toLowerCase()] ?? 'other';
 }
+const REDIRECTS = [301, 302, 303, 307, 308];
 // Adds what the list needs for showing, sorting and filtering, once per change instead of once per comparison.
 export function describe(e) {
   const url = URL.parse(e.url);
   e.host = url?.host ?? '';
-  e.path = url ? url.pathname + url.search : e.url;
-  e.category = category(e);
+  e.port = url ? url.port || (/s:$/.test(url.protocol) ? '443' : '80') : '';
+  e.path = e.kind === 'tls' || e.kind === 'tunnel' ? '' : url ? url.pathname + url.search : e.url;
+  e.verb = e.kind === 'ws' ? 'WS' : e.method;
+  e.category = category(e, url?.pathname ?? '');
   e.from = sourceName(e);
-  e.group = e.held ? 'Paused' : e.kind === 'tls' || (e.error && !e.blocked) ? 'Failed' : e.kind === 'tunnel' ? 'Tunnel' : e.blocked ? 'Blocked' : !e.status ? 'Pending' : e.status < 200 ? '2xx' : `${String(e.status)[0]}xx`;
-  e.text = `${e.method} ${e.status ?? ''} ${e.url}`.toLowerCase();
+  e.redirect = REDIRECTS.includes(e.status);
+  e.group = e.held ? 'Paused' : e.kind === 'tls' || (e.error && !e.blocked) ? 'Failed' : e.kind === 'tunnel' ? 'Tunnel' : e.blocked ? 'Blocked' : !e.status ? 'Pending' : `${String(e.status)[0]}xx`;
+  e.failed = e.group === 'Failed' || e.status >= 400;
+  // Browsers mark these. Apps do not, so there only JSON and XML answers count, which are certain to be data.
+  e.fetch = e.kind === 'http' && (e.data ?? (e.category === 'json' || e.category === 'xml'));
+  e.text = `${e.verb} ${e.status ?? ''} ${e.url}`.toLowerCase();
   return e;
 }
+const STATE_COLOR = { Paused: 'warn', Failed: 'bad', Tunnel: 'dim', Blocked: 'muted', Pending: 'warn' };
 export function statusOf(e) {
-  const state = { Paused: ['warn', 'pause'], Failed: ['bad', 'x'], Tunnel: ['dim', 'lock'], Blocked: ['warn', 'x'], Pending: ['warn', 'clock'] }[e.group];
-  if (state) return [e.group === 'Blocked' && e.duration === undefined ? 'Hanging' : e.group, ...state];
-  return [String(e.status), e.status < 300 ? 'ok' : e.status < 400 ? 'info' : e.status < 500 ? 'orange' : 'bad'];
-}
-export function statusBadge(e) {
-  const [text, color, name] = statusOf(e);
-  return el('span', { className: `badge ${color}` }, name && icon(name), text);
+  if (STATE_COLOR[e.group]) return [e.group === 'Blocked' && e.duration === undefined ? 'Hanging' : e.group, STATE_COLOR[e.group]];
+  return [String(e.status), e.status < 200 ? 'dim' : e.status < 300 ? 'ok' : e.status < 400 ? '' : 'bad'];
 }

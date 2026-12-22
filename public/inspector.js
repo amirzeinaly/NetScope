@@ -1,55 +1,59 @@
 import { $, btn, clock, copy, drag, el, icon, iconBtn, menu, size, store, time, toast } from './ui.js';
 import { area, bodyPath, call, download, field, headersToText, line, prefs, remember, textToHeaders } from './lib.js';
-import { formatJson, pretty } from './json.js';
-import { METHOD_COLOR, SLOW, statusBadge, statusOf, TLS_ERRORS } from './entry.js';
+import { pretty } from './json.js';
+import { METHOD_COLOR, SLOW, statusOf, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
 import { Viewer, viewerTools } from './viewer.js';
+import { headerSections, keyValues } from './headers.js';
+import { timing } from './timing.js';
+import { blockRule, bodyText, copyBody, copySnippet, editAndResend, load, pairs, resend } from './actions.js';
+import { deleteEntries, exportHar, saveResponse, setTls, togglePin } from './traffic.js';
 import { SNIPPETS } from './snippets.js';
-import { blockRule, copyBody, copySnippet, editAndResend, load, resend } from './actions.js';
-import { deleteEntries, setTls, togglePin } from './traffic.js';
 import { passHostThrough } from './settings.js';
-import { showTab } from './app.js';
+import { showTab } from './shell.js';
 
-const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/svg+xml', 'image/x-icon'];
-const SECRET = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|session|token|access_token|refresh_token)$/i;
-const HEX_BYTES = 65536, MASK = '•'.repeat(12);
-let entry, full, version = 0, special, viewers = [], live, onClose, refreshing;
+const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'];
+const HEX_BYTES = 65536, TABS = ['Response', 'Request', 'Headers', 'Timing'], LOADING_MS = 200;
+let entry, full, version = 0, special, viewers = [], live, onClose, onContent, refreshing;
 
 export const current = () => entry;
-const head = el('header', { className: 'ihead' }), tabBar = el('div', { className: 'tabs', role: 'tablist' }), panes = el('div', { className: 'panes' });
+export const currentViewer = () => viewers.at(-1);
+const head = el('header', { className: 'ihead' }), banner = el('div', { className: 'banner', hidden: true }), tabBar = el('div', { className: 'tabs', role: 'tablist' }), panes = el('div', { className: 'panes' });
 const dropViewers = () => { for (const v of viewers) v.destroy(); viewers = []; live = undefined; };
-const empty = (name, title, text) => el('div', { className: 'empty' }, icon(name), el('strong', { textContent: title }), text && el('p', { textContent: text }));
+const say = (name, title, text, ...actions) => el('div', { className: 'empty' }, icon(name), el('strong', { textContent: title }), text && el('p', { textContent: text }), actions);
 
 export function inspect(e) {
   const box = $('inspector');
   entry = e;
   special = undefined;
+  onContent();
   if (!e) {
     version++;
     dropViewers();
-    return box.replaceChildren(empty('side', 'No request selected', 'Select one to see its details. Use the arrow keys to move through the list.'));
+    return box.replaceChildren(say('side', 'No request selected', 'Select a request to see its details.'));
   }
   if (prefs.solo) { remember({ solo: false }); applyLayout(); }
-  if (!panes.isConnected) box.replaceChildren(head, panes);
+  if (!panes.isConnected) box.replaceChildren(head, banner, tabBar, panes);
   drawHead();
   reload();
 }
 async function reload() {
-  const mine = ++version, wait = setTimeout(() => { dropViewers(); panes.replaceChildren(empty('clock', 'Loading…')); }, 200);
+  const mine = ++version, wait = setTimeout(() => { dropViewers(); panes.replaceChildren(say('clock', 'Loading…')); }, LOADING_MS);
   try {
     const next = entry.kind === 'http' || entry.kind === 'ws' ? await load(entry) : {};
     if (mine !== version) return;
     full = next;
     drawPanes();
+    describeContent();
   } catch (err) {
     if (mine !== version) return;
     dropViewers();
-    panes.replaceChildren(empty('alert', 'Could not load this request', err.message));
+    panes.replaceChildren(say('alert', 'Could not load this request', err.message, btn('Try again', reload)));
   } finally { clearTimeout(wait); }
 }
 // Called for every change of the selected request. Edits, folds and scroll positions survive unless the content changed.
 export function redraw(e, same) {
   const held = entry.held;
-  entry = { ...e, count: entry.count };
+  entry = Object.assign(e, { count: entry.count });
   drawHead();
   if (e.kind === 'ws') {
     if (e.held !== held) return reload();
@@ -60,69 +64,175 @@ export function redraw(e, same) {
     }, 300);
   } else if (!same && !(held && held === e.held)) reload();
 }
+function describeContent() {
+  const m = full.response, type = String([m?.headers['content-type'] ?? ''].flat()[0]), charset = /charset=["']?([\w-]+)/i.exec(type)?.[1];
+  onContent(m ? { encoding: m.binary ? 'Binary' : m.size ? (charset ?? 'utf-8').toUpperCase() : undefined, format: type ? TYPES[entry.category] ?? type : undefined } : undefined);
+}
 
 /* Header */
+const chosenText = (text) => el('span', { textContent: text });
 function drawHead() {
-  const e = entry, http = e.kind === 'http', beside = prefs.layout === 'side', maxed = $('traffic').classList.contains('max');
-  const copyButton = btn([icon('copy'), el('span', { className: 'label', textContent: 'Copy' }), icon('down')], () => menu([{ label: 'URL', icon: 'copy', key: 'Ctrl+C', run: () => copy(e.url, 'URL copied') },
-    http && { label: 'Response body', icon: 'copy', run: () => copyBody(e) }, http && { label: 'Request body', icon: 'copy', run: () => copyBody(e, 'request') }, http && '-',
-    ...(http ? Object.keys(SNIPPETS).map((name) => ({ label: name, icon: 'code', run: () => copySnippet(name, e) })) : [])], undefined, copyButton), { 'aria-label': 'Copy' });
-  const more = iconBtn('more', 'More actions', () => menu([http && { label: 'Mock response', icon: 'mock', run: () => blockRule('mock', e) },
-    http && { label: 'Rewrite', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause on this URL', icon: 'pause', run: () => blockRule('breakBoth', e) },
-    http && e.size > 0 && { label: 'Download body', icon: 'download', run: () => download(bodyPath(e.id, 'response')) }, http && '-', { label: e.pinned ? 'Unpin' : 'Pin', icon: 'pin', key: 'P', run: () => togglePin([entry]) },
-    !e.held && { label: 'Delete', icon: 'trash', key: 'Del', danger: true, run: () => deleteEntries([entry], () => 'Deleted') }], undefined, more));
-  head.replaceChildren(el('div', { className: 'bar' }, el('span', { className: `badge ${METHOD_COLOR[e.method] ?? 'dim'}`, textContent: e.kind === 'ws' ? 'WS' : e.method }), statusBadge(e),
-    el('span', { className: 'meta' }, e.duration !== undefined && el('span', { className: http && e.duration > SLOW ? 'warn' : '', textContent: time(e.duration) }), e.size > 0 && el('span', { textContent: size(e.size) }), el('span', { className: 'at', textContent: clock(e.startedAt) }), el('span', { className: 'from', textContent: e.from })),
-    http && !e.held && btn([icon('resend'), 'Resend'], () => resend(e), { className: 'btn primary', 'data-tip': 'Send again unchanged (R)' }), http && !e.held && iconBtn('edit', 'Edit and resend (E)', () => editAndResend(e)), copyButton, more, el('span', { className: 'sep' }),
-    iconBtn(beside ? 'bottom' : 'side', beside ? 'Move below the list' : 'Move beside the list', () => { remember({ layout: beside ? 'bottom' : 'side' }); applyLayout(); drawHead(); }),
-    iconBtn('max', maxed ? 'Restore size' : 'Maximize', () => { $('traffic').classList.toggle('max'); drawHead(); }, { 'aria-pressed': String(maxed) }), iconBtn('x', 'Close (Esc)', closeInspector)),
-  el('div', { className: 'iurl' }, el('span', { className: 'text', textContent: e.url }), iconBtn('copy', 'Copy URL', () => copy(e.url, 'URL copied'))), tabBar);
+  const e = entry, http = e.kind === 'http', url = URL.parse(e.url), [status, color] = statusOf(e), pace = !http || !(e.duration >= SLOW) ? '' : e.duration >= VERY_SLOW ? 'bad' : 'warn', path = url && e.path ? url.pathname + url.search : e.host;
+  const statusIcon = { Paused: 'pause', Pending: 'clock', Tunnel: 'lock' }[e.group] ?? (color === 'bad' ? 'alert' : 'okay');
+  const more = iconBtn('more', 'More actions', () => menu(moreItems(), undefined, more));
+  head.replaceChildren(el('div', { className: 'ititle' }, el('span', { className: `method-badge ${METHOD_COLOR[e.verb] ?? 'dim'}`, textContent: e.verb }), el('h1', { textContent: path, title: e.url })),
+    el('div', { className: 'bar' }, iconBtn('copy', 'Copy URL', () => copy(e.url, 'URL copied'), { 'data-key': 'Ctrl+C' }), iconBtn('x', 'Close', closeInspector, { 'data-key': 'Esc' })),
+    el('div', { className: 'iorigin cut', textContent: url?.origin ?? e.url, title: e.url }), el('div', { className: 'bar iactions' }, http && !e.held && btn([icon('play'), 'Resend'], () => resend(e), { className: 'btn primary', 'data-tip': 'Send again unchanged', 'data-key': 'Ctrl+Enter' }), more),
+    el('div', { className: 'imeta' }, el('span', { className: `strong ${color}` }, icon(statusIcon), `${status}${e.statusText && e.status && !e.held ? ` ${e.statusText}` : ''}`), e.duration !== undefined && el('span', { className: pace && `strong ${pace}` }, el('span', { className: pace || 'dim', style: 'display:flex' }, icon('clock')), time(e.duration)), e.size !== undefined && chosenText(size(e.size)), e.type && el('span', { className: 'cut', textContent: e.type.split(';')[0], title: e.type }), e.imported && el('span', { className: 'dim', textContent: 'Imported' })));
+  drawBanner();
 }
-export function closeInspector() {
-  $('traffic').classList.remove('max');
-  remember({ solo: true });
-  applyLayout();
-  onClose();
+function drawBanner() {
+  const e = entry, [name, color, text, action] = e.error && e.kind === 'http' ? ['alert', 'bad', e.blocked ? 'A rule ended this request.' : `The connection failed: ${e.error}`] : e.mocked ? ['mock', 'warn', 'Answered by a rule. The server was not contacted.', ['Open Rules', () => showTab('rules')]] : e.blocked ? ['pause', 'warn', 'A rule keeps this request without an answer.', ['Open Rules', () => showTab('rules')]]
+    : e.edited ? ['edit', 'warn', 'A rule or a manual edit changed this request or its response.'] : [];
+  banner.hidden = !text;
+  if (text) banner.replaceChildren(...[el('span', { className: color, style: 'display:flex' }, icon(name)), text, action && el('button', { type: 'button', className: 'link', textContent: action[0], onclick: action[1] })].filter(Boolean));
 }
-export const focusInspector = () => { if (prefs.solo && entry) inspect(entry); panes.querySelector('.content')?.focus(); };
+function moreItems() {
+  const e = entry, http = e.kind === 'http', viewer = currentViewer(), side = prefs.layout === 'side', maxed = work.classList.contains('max');
+  return [http && !e.held && { label: 'Edit and resend in Send', icon: 'edit', key: 'E', run: () => editAndResend(e) }, http && { label: 'Mock response', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Rewrite', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause matching requests', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
+    ...(http ? Object.keys(SNIPPETS).map((name) => ({ label: `Copy as ${name}`, icon: 'code', run: () => copySnippet(name, e) })) : []), http && { label: 'Copy response body', icon: 'copy', disabled: !e.size, run: () => copyBody(e) }, http && '-',
+    http && { label: 'Save response', icon: 'download', key: 'Ctrl+S', disabled: !e.size, run: () => saveResponse(e) }, http && { label: 'Save request body', icon: 'download', disabled: !e.requestSize, run: () => download(bodyPath(e.id, 'request'), 'request-body') }, e.kind !== 'tls' && { label: 'Export as HAR', icon: 'download', run: () => exportHar([e]) }, '-',
+    viewer?.format === 'json' && { label: 'Expand all', icon: 'unfold', run: () => viewer.expandAll() }, viewer?.format === 'json' && { label: 'Collapse all', icon: 'fold', run: () => viewer.collapseAll() }, viewer?.format === 'json' && '-',
+    http && !e.held && { label: 'Request and response side by side', checked: prefs.split, run: toggleSplit }, { label: side ? 'Move below the list' : 'Move beside the list', icon: side ? 'bottom' : 'side', run: toggleLayout }, { label: maxed ? 'Restore size' : 'Maximize inspector', icon: 'max', run: toggleMaximize }, '-',
+    { label: e.pinned ? 'Unpin' : 'Pin', icon: 'pin', key: 'Ctrl+P', run: () => togglePin([entry]) }, !e.held && { label: 'Delete', icon: 'trash', key: 'Del', danger: true, run: () => deleteEntries([entry], () => 'Request deleted') }];
+}
+export const toggleSplit = () => { remember({ split: !prefs.split }); if (entry) drawPanes(); };
+export const toggleLayout = () => { remember({ layout: prefs.layout === 'side' ? 'bottom' : 'side' }); applyLayout(); };
+export const toggleMaximize = () => { if (entry && !prefs.solo) work.classList.toggle('max'); };
+export function closeInspector() { work.classList.remove('max'); remember({ solo: true }); applyLayout(); onClose(); }
+export function toggleInspector() { if (!prefs.solo) return closeInspector(); remember({ solo: false }); applyLayout(); }
+export const focusInspector = () => { if (prefs.solo) toggleInspector(); panes.querySelector('.content')?.focus(); };
 
 /* Tabs */
-const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Overview'] : entry.kind === 'ws' ? ['Messages', 'Overview', 'Request'] : entry.kind === 'http' ? ['Overview', 'Request', 'Response'] : ['Overview'];
-const remembered = () => entry.kind === 'http' && !entry.held;
-const activeTab = () => { const names = tabNames(), wanted = remembered() ? prefs.tab : special; return names.includes(wanted) ? wanted : remembered() ? 'Response' : names[0]; };
+const usual = () => entry.kind === 'http' && !entry.held;
+const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Headers'] : entry.kind === 'ws' ? ['Messages', 'Request', 'Headers'] : entry.kind === 'http' ? TABS : ['Details'];
+const activeTab = () => { const names = tabNames(), wanted = usual() ? prefs.tab : special; return names.includes(wanted) ? wanted : names[0]; };
 export function openTab(name) {
   if (!entry || !tabNames().includes(name)) return;
-  if (remembered()) remember({ tab: name, split: false }); else special = name;
+  if (usual()) remember({ tab: name, split: false }); else special = name;
   drawPanes();
 }
-export const openTabAt = (n) => remembered() && openTab(tabNames()[n]);
+export const openTabAt = (n) => entry && openTab(tabNames()[n]);
+const isSplit = () => prefs.split && usual() && ['Request', 'Response'].includes(activeTab());
 function drawTabs() {
-  const names = tabNames(), active = activeTab(), split = prefs.split && remembered();
-  tabBar.replaceChildren(...[...names.map((n) => el('button', { type: 'button', className: 'tab', role: 'tab', tabIndex: n === active ? 0 : -1, 'aria-selected': String(split ? n !== 'Overview' : n === active), onclick: () => openTab(n) }, n,
-    n === 'Messages' && el('small', { textContent: full.messages?.length ?? 0 }))), el('span', { className: 'grow' }),
-  remembered() && iconBtn('split', 'Request and response side by side', () => { remember({ split: !prefs.split }); drawPanes(); }, { 'aria-pressed': String(split) })].filter(Boolean));
+  const names = tabNames(), active = activeTab(), split = isSplit();
+  tabBar.replaceChildren(...names.map((n) => el('button', { type: 'button', className: 'tab', role: 'tab', tabIndex: n === active ? 0 : -1, 'aria-selected': String(split ? n === 'Request' || n === 'Response' : n === active), onclick: () => openTab(n) }, n, n === 'Messages' && el('small', { textContent: full.messages?.length ?? 0 }))));
   tabBar.onkeydown = (e) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step || e.target.role !== 'tab') return;
+    if (!step) return;
     openTab(names.at((names.indexOf(active) + step) % names.length));
     tabBar.querySelector('[tabindex="0"]').focus();
   };
 }
 function drawPanes() {
-  const split = prefs.split && remembered();
   drawTabs();
   dropViewers();
-  panes.replaceChildren(...(split ? ['Request', 'Response'] : [activeTab()]).map((name) => {
+  panes.replaceChildren(...(isSplit() ? ['Request', 'Response'] : [activeTab()]).map((name) => {
     const pane = el('div', { className: 'pane' });
-    pane.append(...[PANES[name](pane, split)].flat(2).filter(Boolean));
+    pane.append(...[PANES[name](pane)].flat(2).filter(Boolean));
     return pane;
   }));
 }
+const segments = (names, active, choose, cls = '') => el('div', { className: `segments ${cls}`, role: 'tablist' }, names.map(([name, count, off]) => el('button', { type: 'button', className: 'seg', role: 'tab', 'aria-selected': String(name === active), disabled: !!off, onclick: () => choose(name) }, name, count !== undefined && el('small', { textContent: ` ${count}` }))));
 
-/* Overview */
-const scroll = (...c) => el('div', { className: 'content', tabIndex: 0 }, el('div', { className: 'pad' }, c));
-const facts = (list) => el('dl', { className: 'facts' }, Object.entries(list).filter(([, v]) => v !== undefined && v !== '').flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
+/* Bodies */
+const mimeOf = (m) => String([m.headers['content-type'] ?? ''].flat()[0]).split(';')[0].trim().toLowerCase();
+const modeOf = (mime, text) => /json/.test(mime) || /^\s*[[{]/.test(text) ? 'json' : /xml|html/.test(mime) ? 'xml' : 'text';
+export function codeView(pane, bar, text, mode, copyText) {
+  const viewer = new Viewer(text, mode), { strip, buttons } = viewerTools(viewer, { copyText, full: () => { pane.classList.toggle('full'); viewer.node.focus(); } });
+  viewers.push(viewer);
+  bar.append(el('div', { className: 'tools' }, buttons));
+  return [bar, strip, viewer.node];
+}
+function hex(bytes) {
+  const lines = [];
+  for (let i = 0; i < Math.min(bytes.length, HEX_BYTES); i += 16) {
+    const row = [...bytes.subarray(i, i + 16)];
+    lines.push(`${i.toString(16).padStart(6, '0')}  ${row.map((b) => b.toString(16).padStart(2, '0')).join(' ').padEnd(47)}  ${row.map((b) => b > 31 && b < 127 ? String.fromCharCode(b) : '.').join('')}`);
+  }
+  return lines.join('\n') + (bytes.length > HEX_BYTES ? `\n… ${size(bytes.length - HEX_BYTES)} more, save the body to see all of it` : '');
+}
+// Loads what is not at hand yet and puts the view in its place, unless the user has moved on.
+function later(pane, bar, work) {
+  const holder = say('clock', 'Loading…'), mine = version;
+  work.then((parts) => { if (mine === version && holder.isConnected) holder.replaceWith(...parts.filter((p) => p !== bar)); }).catch((err) => { if (holder.isConnected) holder.replaceWith(say('alert', 'Could not load the body', err.message, btn('Try again', reload))); });
+  return [bar, holder];
+}
+function bodyView(pane, bar, part, view) {
+  const e = entry, m = full[part], mime = mimeOf(m), raw = () => bodyText(e, part, m);
+  if (m.unavailable) return [bar, say('box', 'This body is not available', `${size(m.size)} were transferred, but the body was too large to keep or made room for newer traffic.`)];
+  if (view === 'Preview') return [bar, preview(part, mime, m)];
+  if (m.binary) return later(pane, bar, fetch(bodyPath(e.id, part)).then((r) => r.arrayBuffer()).then((data) => codeView(pane, bar, hex(new Uint8Array(data)), 'text')));
+  const show = (text) => codeView(pane, bar, text, view === 'Raw' ? 'text' : modeOf(mime, text), view === 'Raw' ? () => text : undefined);
+  return m.large ? later(pane, bar, raw().then(show)) : show(m.text);
+}
+const previewable = (mime) => IMAGES.includes(mime) || /html/.test(mime) || /^text\/|json|xml/.test(mime);
+function preview(part, mime, m) {
+  if (/html/.test(mime)) return el('iframe', { className: 'page-preview', sandbox: '', title: 'Page preview', src: `/api/preview?id=${encodeURIComponent(entry.id)}` });
+  if (!IMAGES.includes(mime)) {
+    const node = el('div', { className: 'content pad' }, el('bdi', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }));
+    bodyText(entry, part, m).then((text) => { node.firstChild.textContent = text.slice(0, 200_000); }).catch((err) => { node.textContent = err.message; });
+    return node;
+  }
+  const img = el('img', { alt: 'Image preview' }), info = el('p', { textContent: 'Loading…' });
+  fetch(bodyPath(entry.id, part)).then((r) => r.arrayBuffer()).then((data) => {
+    const src = URL.createObjectURL(new Blob([data], { type: mime }));
+    img.onload = () => { info.textContent = `${img.naturalWidth} × ${img.naturalHeight}, ${mime}, ${size(m.size)}`; URL.revokeObjectURL(src); };
+    img.onerror = () => { info.textContent = 'This image can’t be shown'; URL.revokeObjectURL(src); };
+    img.src = src;
+  }).catch((err) => { info.textContent = err.message; });
+  return el('div', { className: 'content empty preview' }, img, info);
+}
+
+/* Response */
+function response(pane) {
+  const e = entry, m = full.response;
+  if (!m) return e.error || e.blocked ? say('alert', 'No response', e.error ?? 'A rule ended this request.', btn('Resend', () => resend(e))) : say('clock', 'Waiting for the response', `${e.host} has not answered yet.`);
+  const mime = mimeOf(m), canPreview = m.binary ? IMAGES.includes(mime) : previewable(mime);
+  // Bytes have no formatted form, and an image is more useful than its bytes.
+  const view = m.binary ? (canPreview && !prefs.bytes ? 'Preview' : 'Raw') : prefs.body === 'Preview' && !canPreview ? 'Pretty' : prefs.body;
+  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Response' }), segments([['Pretty', undefined, m.binary], ['Raw'], ['Preview', undefined, !canPreview]], view, (name) => { remember(m.binary ? { bytes: name === 'Raw' } : { body: name }); drawPanes(); }));
+  if (!m.size) return [bar, say('check', e.status === 204 ? 'No content' : 'Empty response', e.status === 204 ? 'The server answered without a body, as status 204 says.' : 'The server answered without a body.')];
+  return bodyView(pane, bar, 'response', view);
+}
+
+/* Request */
+const decode = (text) => { try { return decodeURIComponent(text.replaceAll('+', ' ')); } catch { return text; } };
+// Split by hand: repeated names, order and the original encoding all matter here.
+const formPairs = (text) => text.split('&').filter(Boolean).map((p) => { const at = p.indexOf('='), pair = at < 0 ? [p, ''] : [p.slice(0, at), p.slice(at + 1)]; return prefs.encoded ? pair : pair.map(decode); });
+function multipart(text, type) {
+  const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1];
+  return !boundary ? [] : text.split(`--${boundary}`).slice(1, -1).map((part) => {
+    const at = part.indexOf('\r\n\r\n'), top = part.slice(0, at), body = part.slice(at + 4).replace(/\r\n$/, ''), file = /filename="([^"]*)"/i.exec(top)?.[1];
+    return [/name="([^"]*)"/i.exec(top)?.[1] ?? '', file === undefined ? body : `${file} (${size(new Blob([body]).size)})`];
+  });
+}
+const rawRequest = (body) => { const url = URL.parse(entry.url); return `${entry.method} ${url ? url.pathname + url.search : entry.url} ${entry.protocol ?? 'HTTP/1.1'}\r\n${pairs(full.request).map((h) => h.join(': ')).join('\r\n')}\r\n\r\n${body}`; };
+function request(pane) {
+  const m = full.request, type = String([m.headers['content-type'] ?? ''].flat()[0]), query = formPairs((URL.parse(entry.url)?.search ?? '').slice(1)), jar = cookiesOf(m, 'cookie'), readable = m.size > 0 && !m.binary && !m.large && !m.unavailable;
+  const form = !readable ? [] : /x-www-form-urlencoded/.test(type) ? formPairs(m.text) : /multipart\/form-data/.test(type) ? multipart(m.text, type) : [];
+  const names = [['Body', undefined, !m.size], ['Params', query.length, !query.length], form.length && ['Form', form.length], ['Cookies', jar.length, !jar.length], ['Raw']].filter(Boolean), open = names.filter(([, , off]) => !off).map(([n]) => n);
+  const at = open.includes(prefs.part) ? prefs.part : m.size ? 'Body' : query.length ? 'Params' : 'Raw';
+  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Request' }), segments(names, at, (name) => { remember({ part: name }); drawPanes(); }, 'tight'));
+  const table = (list, options) => keyValues(list, bar, options), encoding = () => btn(prefs.encoded ? 'Encoded' : 'Decoded', () => { remember({ encoded: !prefs.encoded }); drawPanes(); }, { className: 'btn ghost small', 'data-tip': 'Switch between decoded and encoded values' });
+  if (at === 'Params') return [bar, table(query, { extra: encoding() })];
+  if (at === 'Form') return [bar, table(form, { extra: /urlencoded/.test(type) && encoding() })];
+  if (at === 'Cookies') return [bar, table(jar, { secret: true })];
+  if (at === 'Raw') return m.binary || m.unavailable ? codeView(pane, bar, rawRequest(m.binary ? `[binary, ${size(m.size)}]` : '[body not kept]'), 'text') : m.large ? later(pane, bar, bodyText(entry, 'request', m).then((text) => codeView(pane, bar, rawRequest(text), 'text'))) : codeView(pane, bar, rawRequest(m.text ?? ''), 'text');
+  return bodyView(pane, bar, 'request', IMAGES.includes(mimeOf(m)) && m.binary ? 'Preview' : 'Pretty');
+}
+const cookie = (text) => { const at = text.indexOf('='); return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)]; };
+const cookiesOf = (m, name) => m ? pairs(m).filter(([k]) => k.toLowerCase() === name).flatMap(([, v]) => name === 'cookie' ? v.split(/;\s*/) : [v]).filter(Boolean).map(cookie) : [];
+
+/* Headers */
+function headers() {
+  const e = entry, general = [['Request URL', e.url], ['Request method', e.method], ['Status', e.status ? `${e.status} ${e.statusText ?? ''}`.trim() : statusOf(e)[0]], ['Protocol', e.protocol], ['Source', e.from], ['Started', new Date(e.startedAt).toLocaleString('en-GB')], ['Request size', size(e.requestSize)], ['Response size', size(e.size)]].filter(([, v]) => v);
+  return headerSections([['General', general], ['Request headers', full.request && pairs(full.request)], ['Response headers', full.response && pairs(full.response)], ['Request cookies', cookiesOf(full.request, 'cookie'), true], ['Response cookies', cookiesOf(full.response, 'set-cookie'), true]].filter(([, list]) => list));
+}
+
+/* TLS failures and hosts that stay encrypted */
 const note = (cls, name, title, text, ...actions) => el('div', { className: `note ${cls}` }, el('h2', {}, icon(name), title), text && el('p', { textContent: text }), actions.length > 0 && el('div', { className: 'bar' }, actions));
+const facts = (list) => el('dl', { className: 'facts' }, Object.entries(list).filter(([, v]) => v !== undefined && v !== '').flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
 const DEBUG_CONFIG = `<!-- res/xml/network_security_config.xml -->
 <network-security-config>
     <!-- Only used when android:debuggable is true, so release builds stay strict. -->
@@ -133,134 +243,34 @@ const DEBUG_CONFIG = `<!-- res/xml/network_security_config.xml -->
         </trust-anchors>
     </debug-overrides>
 </network-security-config>`;
-function overview() {
-  const e = entry, tls = e.kind === 'tls', reason = TLS_ERRORS[e.error] ?? 'TLS handshake failed';
-  return scroll(tls && [note('badline', 'alert', e.count > 1 ? `${reason}, ${e.count} times` : reason, 'This traffic can’t be read. If the certificate isn’t installed on the device, install it from Sources, then force stop and reopen the app. If it is installed, the app probably uses certificate pinning: leave the host encrypted so the app keeps working.',
-    e.host.includes('.') && btn('Leave this host encrypted', () => passHostThrough(new URL(e.url).hostname), { className: 'btn primary' }), btn('Check sources', () => showTab('sources')), btn('Hide TLS failures', () => { setTls('hide'); toast('Hidden. Bring them back from View options.', { ms: 4000 }); })),
-  el('details', { className: 'help' }, el('summary', { textContent: 'Is it your own app?' }), el('p', { textContent: 'Let debug builds trust certificates you install, and set it in the manifest with android:networkSecurityConfig="@xml/network_security_config". If you use an OkHttp CertificatePinner or your own TrustManager, turn it off in debug builds only.' }), el('pre', { className: 'mono', textContent: DEBUG_CONFIG }), btn([icon('copy'), 'Copy'], () => copy(DEBUG_CONFIG)))],
-  e.kind === 'tunnel' && note('', 'lock', 'Left encrypted', 'This host is on your list of hosts to leave encrypted, so its content isn’t available.', btn('Open Settings', () => showTab('settings'))),
-  e.error && !tls && note('badline', 'alert', e.blocked ? 'Ended by a rule' : 'The connection failed', e.error), e.blocked && !e.error && note('warnline', 'pause', 'Held by a rule', 'A rule keeps this request without an answer.'),
-  e.mocked && note('warnline', 'mock', 'Mocked by a rule', 'The server was not contacted.', btn('Open Rules', () => showTab('rules'))), e.edited && !e.mocked && note('warnline', 'edit', 'Changed on the way', 'A rule or a manual edit changed this request or its response.'),
-  facts({ URL: el('span', { className: 'mono', textContent: e.url }), Method: e.method, Status: statusOf(e)[0], 'Content type': full.response?.headers['content-type'] && String(full.response.headers['content-type']), 'Request size': full.request?.size ? size(full.request.size) : undefined, 'Response size': e.size ? size(e.size) : undefined,
-    Source: e.from, Started: new Date(e.startedAt).toLocaleString('en-GB'), Finished: e.duration !== undefined ? clock(e.startedAt + e.duration) : undefined, Duration: time(e.duration) }));
-}
-
-/* Request and response */
-const pairs = (headers) => Object.entries(headers).flatMap(([k, v]) => [v].flat().map((x) => [k, String(x)]));
-const cookie = (text) => { const at = text.indexOf('='); return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)]; };
-const message = (side) => (pane, split) => {
-  const part = side.toLowerCase(), m = full[part];
-  if (!m) return entry.error || entry.blocked ? empty('x', 'No response', entry.error ?? 'A rule ended this request.') : empty('clock', 'No response yet', `Waiting for ${entry.host}.`);
-  const headers = pairs(m.headers), mime = String(m.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase(), image = m.size > 0 && IMAGES.includes(mime);
-  const query = side === 'Request' ? [...(URL.parse(entry.url)?.searchParams ?? [])] : [];
-  const cookies = headers.filter(([k]) => k.toLowerCase() === (side === 'Request' ? 'cookie' : 'set-cookie')).flatMap(([, v]) => side === 'Request' ? v.split(/;\s*/) : [v]).filter(Boolean).map(cookie);
-  const tabs = [['Body'], ['Headers', headers.length], query.length && ['Query', query.length], cookies.length && ['Cookies', cookies.length], image && ['Preview']].filter(Boolean);
-  let at = tabs.some(([n]) => n === prefs[side]) ? prefs[side] : 'Body';
-  // An image is more useful than its bytes, and an empty body shows the headers instead.
-  if (at === 'Body' && !m.size) at = 'Headers';
-  if (at === 'Body' && image && m.binary && prefs.image !== 'Body') at = 'Preview';
-  const bar = el('div', { className: 'sub' }, split && el('span', { className: 'who', textContent: side }), tabs.map(([n, count]) => el('button', { type: 'button', className: 'seg', role: 'tab', 'aria-selected': String(n === at), disabled: n === 'Body' && !m.size,
-    onclick() { remember({ [side]: n === 'Preview' ? 'Body' : n, ...(image ? { image: n } : {}) }); drawPanes(); } }, n, count && el('small', { textContent: ` ${count}` }))));
-  if (at === 'Headers') return [bar, table(headers, bar)];
-  if (at === 'Query') return [bar, table(query, bar)];
-  if (at === 'Cookies') return [bar, table(cookies, bar, true)];
-  if (at === 'Preview') return [bar, preview(part, mime, m.size)];
-  return bodyView(pane, bar, m, part);
-};
-function preview(part, mime, bytes) {
-  const img = el('img', { alt: 'Image preview' }), info = el('p', { textContent: `${mime}, ${size(bytes)}` });
-  fetch(bodyPath(entry.id, part)).then((r) => r.arrayBuffer()).then((data) => {
-    const src = URL.createObjectURL(new Blob([data], { type: mime }));
-    img.onload = () => { info.textContent = `${img.naturalWidth} × ${img.naturalHeight}, ${mime}, ${size(bytes)}`; URL.revokeObjectURL(src); };
-    img.onerror = () => { info.textContent = 'This image can’t be shown'; URL.revokeObjectURL(src); };
-    img.src = src;
-  }).catch((err) => { info.textContent = err.message; });
-  return el('div', { className: 'content empty preview' }, img, info);
-}
-function hex(bytes) {
-  const lines = [];
-  for (let i = 0; i < Math.min(bytes.length, HEX_BYTES); i += 16) {
-    const row = [...bytes.subarray(i, i + 16)];
-    lines.push(`${i.toString(16).padStart(6, '0')}  ${row.map((b) => b.toString(16).padStart(2, '0')).join(' ').padEnd(47)}  ${row.map((b) => b > 31 && b < 127 ? String.fromCharCode(b) : '.').join('')}`);
-  }
-  return lines.join('\n') + (bytes.length > HEX_BYTES ? `\n… ${size(bytes.length - HEX_BYTES)} more, use Download` : '');
-}
-function bodyView(pane, bar, m, part) {
-  if (!m.binary) return textView(pane, bar, m.text, () => download(bodyPath(entry.id, part)));
-  const holder = el('div', { className: 'content' }), mine = version;
-  fetch(bodyPath(entry.id, part)).then((r) => r.arrayBuffer()).then((data) => {
-    if (mine !== version || !holder.isConnected) return;
-    const [, view] = textView(pane, bar, hex(new Uint8Array(data)), () => download(bodyPath(entry.id, part)));
-    holder.replaceWith(view);
-  }).catch((err) => toast(err.message, { bad: true }));
-  return [bar, holder];
-}
-// A viewer with its tools, switching between formatted JSON and the text as it was received.
-export function textView(pane, bar, text, onDownload, track = viewers) {
-  const json = formatJson(text) !== undefined, holder = el('div', { className: 'holder' }), tools = el('div', { className: 'tools' });
-  let viewer;
-  const show = (raw) => {
-    if (viewer) { viewer.destroy(); track.splice(track.indexOf(viewer), 1); }
-    viewer = new Viewer(text, { json: !raw, wrap: raw || prefs.wrap, onWrap: (wrap) => { if (!raw) remember({ wrap }); } });
-    track.push(viewer);
-    tools.replaceChildren(...[json && el('button', { type: 'button', className: 'btn ghost txt', 'data-tip': raw ? 'Show formatted JSON' : 'Show the text without formatting', textContent: raw ? 'Unformatted' : 'Pretty', onclick: () => show(!raw) }),
-      ...viewerTools(viewer, { onDownload, onFull() { pane.classList.toggle('full'); viewer.node.focus(); } })].filter(Boolean));
-    holder.replaceChildren(viewer.node);
-  };
-  bar.append(tools);
-  show(false);
-  return [bar, holder];
-}
-
-/* Key and value tables */
-function table(list, bar, secret = false) {
-  const node = el('div', { className: `kv content ${prefs.headerWrap ? '' : 'nowrap'}`, tabIndex: 0 }), grip = el('div', { className: 'grip' });
-  node.style.setProperty('--key', `${store.get('key', 200)}px`);
-  const draw = (query = '') => {
-    const found = list.filter(([k, v]) => `${k} ${v}`.toLowerCase().includes(query.toLowerCase()));
-    node.replaceChildren(grip, ...found.map(([k, v]) => {
-      const mask = v && (secret || SECRET.test(k)), text = el('span', { textContent: mask ? MASK : v }), value = el('div', { className: `v ${mask ? 'secret' : ''}` }, text);
-      if (mask) {
-        const eye = iconBtn('eye', 'Show value', () => {
-          const show = eye.getAttribute('aria-pressed') !== 'true';
-          text.textContent = show ? v : MASK;
-          eye.dataset.tip = show ? 'Hide value' : 'Show value';
-          eye.setAttribute('aria-pressed', show);
-        }, { className: 'eye', 'aria-pressed': 'false' });
-        value.append(eye);
-      } else if (!prefs.headerWrap) value.title = v;
-      value.append(iconBtn('copy', 'Copy value', () => copy(v, 'Value copied')));
-      return el('div', { className: 'r' }, el('div', { className: 'k' }, k, iconBtn('copy', 'Copy name', () => copy(k, 'Name copied'))), value);
-    }), ...(found.length ? [] : [el('p', { className: 'dim none', textContent: list.length ? 'No matches' : 'Nothing here' })]));
-  };
-  let start;
-  grip.addEventListener('pointerdown', () => { start = parseFloat(node.style.getPropertyValue('--key')); });
-  drag(grip, (move, from) => { const width = Math.max(80, start + move.clientX - from.clientX); node.style.setProperty('--key', `${width}px`); store.set('key', width); });
-  const wrap = iconBtn('wrap', 'Word wrap', () => { remember({ headerWrap: !prefs.headerWrap }); node.classList.toggle('nowrap', !prefs.headerWrap); wrap.setAttribute('aria-pressed', prefs.headerWrap); }, { 'aria-pressed': String(prefs.headerWrap) });
-  bar.append(el('div', { className: 'tools' }, el('input', { type: 'search', className: 'field find', placeholder: 'Find', 'aria-label': 'Find', oninput(e) { draw(e.target.value); } }), wrap, iconBtn('copy', 'Copy all', () => copy(list.map(([k, v]) => `${k}: ${v}`).join('\n'), 'Copied'))));
-  draw();
-  return node;
+function details() {
+  const e = entry, reason = TLS_ERRORS[e.error] ?? 'TLS handshake failed';
+  const about = e.kind === 'tunnel' ? note('', 'lock', 'Left encrypted', 'This host is on your list of hosts to leave encrypted, so its content isn’t available.', btn('Open Settings', () => showTab('settings')))
+    : [note('badline', 'alert', e.count > 1 ? `${reason}, ${e.count} times` : reason, 'This traffic can’t be read. If the certificate isn’t installed on the device, install it from Sources, then force stop and reopen the app. If it is installed, the app probably uses certificate pinning: leave the host encrypted so the app keeps working.',
+      e.host.includes('.') && btn('Leave this host encrypted', () => passHostThrough(new URL(e.url).hostname), { className: 'btn primary' }), btn('Check sources', () => showTab('sources')), btn('Hide TLS failures', () => { setTls('hide'); toast('Hidden. Right-click a column title to bring them back.', { ms: 4000 }); })),
+    el('details', { className: 'help' }, el('summary', { textContent: 'Is it your own app?' }), el('p', { textContent: 'Let debug builds trust certificates you install, and set it in the manifest with android:networkSecurityConfig="@xml/network_security_config". If you use an OkHttp CertificatePinner or your own TrustManager, turn it off in debug builds only.' }), el('pre', { className: 'mono', textContent: DEBUG_CONFIG }), btn([icon('copy'), 'Copy'], () => copy(DEBUG_CONFIG)))];
+  return el('div', { className: 'content', tabIndex: 0 }, el('div', { className: 'pad', style: 'padding-top:18px' }, about, facts({ Host: e.host, Source: e.from, Started: new Date(e.startedAt).toLocaleString('en-GB'), Duration: time(e.duration) })));
 }
 
 /* Paused messages */
 function editor() {
   const e = entry, isRequest = e.held === 'request', m = isRequest ? full.request : full.response;
-  if (!m) return empty('clock', 'Loading…');
-  const method = line(e.method), url = line(e.url), status = line(e.status, { type: 'number', min: 200, max: 599 }), headers = area(headersToText(m.headers), 8), body = area(m.binary ? '' : pretty(m.text), 14);
-  const original = { method: method.value, url: url.value, status: status.value, headers: headers.value, body: body.value };
+  if (!m) return say('clock', 'Loading…');
+  const readable = !m.binary && !m.large && !m.unavailable, method = line(e.method), url = line(e.url), status = line(e.status, { type: 'number', min: 200, max: 599 }), heads = area(headersToText(m.headers), 8), body = area(readable ? pretty(m.text ?? '') : '', 14);
+  const original = { method: method.value, url: url.value, status: status.value, headers: heads.value, body: body.value };
   // Only changed fields are sent, so an untouched body is forwarded byte for byte.
   const collect = () => {
     const edit = {};
     if (isRequest && method.value !== original.method) edit.method = method.value.trim().toUpperCase();
     if (isRequest && url.value !== original.url) edit.url = new URL(url.value).href;
     if (!isRequest && status.value !== original.status) edit.status = Number(status.value);
-    if (headers.value !== original.headers) edit.headers = textToHeaders(headers.value);
+    if (heads.value !== original.headers) edit.headers = textToHeaders(heads.value);
     if (body.value !== original.body) edit.body = body.value;
     return edit;
   };
   const resume = async (edit) => { if (!(await call('POST', 'resume', { id: e.id, edit })).ok) throw new Error('This message is no longer waiting'); };
-  return [scroll(note('warnline', 'pause', isRequest ? 'Request paused before it reaches the server' : 'Response paused before it reaches the app', 'Change anything below, then continue. The app gives up after its own timeout.'),
-    el('div', { className: 'form' }, isRequest ? el('div', { className: 'pair' }, field('Method', method), field('URL', url)) : field('Status code', status), field('Headers', headers), field(m.binary ? 'Binary body. Leave empty to forward it unchanged.' : 'Body', body))),
+  return [el('div', { className: 'content', tabIndex: 0 }, el('div', { className: 'pad', style: 'padding-top:16px' }, note('warnline', 'pause', isRequest ? 'Request paused before it reaches the server' : 'Response paused before it reaches the app', 'Change anything below, then continue. The app gives up after its own timeout.'),
+    el('div', { className: 'form' }, isRequest ? el('div', { className: 'pair' }, field('Method', method), field('URL', url)) : field('Status code', status), field('Headers', heads), field(readable ? 'Body' : 'This body can’t be edited here. Leave empty to forward it unchanged.', body)))),
   el('div', { className: 'sub foot' }, btn([icon('play'), 'Continue'], () => resume(collect()), { className: 'btn primary' }), btn('Continue unchanged', () => resume({})), el('span', { className: 'grow' }), btn('Close connection', () => resume({ close: true }), { className: 'btn ghost danger' }))];
 }
 function heldMessage(m) {
@@ -271,8 +281,8 @@ function heldMessage(m) {
 }
 
 /* WebSocket messages, newest first */
-const MESSAGE = 26;
-function messages(pane) {
+const MESSAGE = 28;
+function messages() {
   const held = el('div', { className: 'heldlist' }), space = el('div', { className: 'space' }), list = el('div', { className: 'content list', tabIndex: 0 }, space), below = el('div', { className: 'pane below', hidden: true });
   let items = [], chosen;
   // Virtual like the request list: a busy socket holds hundreds of messages and changes many times a second.
@@ -287,32 +297,33 @@ function messages(pane) {
     }));
   };
   const open = (m) => {
+    const keep = live;
     chosen = m.id;
     below.hidden = false;
-    for (const v of viewers) v.destroy();
-    viewers = [];
-    below.replaceChildren(...textView(below, el('div', { className: 'sub' }, el('span', { className: 'who', textContent: m.fromClient ? 'To server' : 'To app' }), el('span', { className: 'dim small', textContent: `${clock(m.at)}, ${size(new Blob([m.text]).size)}` })), m.text));
+    dropViewers();
+    live = keep;
+    below.replaceChildren(...codeView(below, el('div', { className: 'sub' }, el('span', { className: 'who', textContent: m.fromClient ? 'To server' : 'To app' }), el('span', { className: 'dim small', textContent: `${clock(m.at)}, ${size(new Blob([m.text]).size)}` })), m.text, modeOf('', m.text), () => m.text));
     draw();
   };
   list.addEventListener('scroll', draw, { passive: true });
   list.addEventListener('click', (e) => { const id = e.target.closest('.msg')?.dataset.id, m = items.find((x) => String(x.id) === id); if (m) open(m); });
   const update = () => {
-    const before = items.length, top = list.scrollTop;
+    const before = items.length, top = list.scrollTop, counter = tabBar.querySelector('small');
     items = (full.messages ?? []).filter((m) => !m.held).toReversed();
     draw();
     if (top > 4) list.scrollTop = top + (items.length - before) * MESSAGE;
-    const counter = tabBar.querySelector('small');
     if (counter) counter.textContent = full.messages?.length ?? 0;
   };
   held.append(...(full.messages ?? []).filter((m) => m.held).map(heldMessage));
   requestAnimationFrame(() => { update(); new ResizeObserver(draw).observe(list); });
   live = update;
-  return [el('div', { className: 'sub' }, el('span', { className: 'who', textContent: 'Newest first' }), el('div', { className: 'tools' }, btn('Pause on messages', () => blockRule('wsBreak', entry), { className: 'btn ghost txt' }), btn('Rewrite messages', () => blockRule('wsRewrite', entry), { className: 'btn ghost txt' }))), held, list, below];
+  return [el('div', { className: 'sub' }, el('span', { className: 'who', textContent: 'Newest first' }), el('div', { className: 'bar', style: 'margin-left:auto' }, btn('Pause on messages', () => blockRule('wsBreak', entry), { className: 'btn small' }), btn('Rewrite messages', () => blockRule('wsRewrite', entry), { className: 'btn small' }))), held, list, below];
 }
-const PANES = { Overview: overview, Request: message('Request'), Response: message('Response'), Edit: editor, Messages: messages };
+const PANES = { Response: response, Request: request, Headers: headers, Timing: () => timing(entry, full.phases), Details: details, Edit: editor, Messages: messages };
 
 /* Panel layout */
-const work = $('traffic'), divider = document.querySelector('.divider');
+const work = $('traffic'), divider = document.querySelector('.divider'), SPLIT = [22, 78], EVEN = { x: 53.7, y: 50 };
+const axis = () => prefs.layout === 'side' ? 'x' : 'y';
 export function applyLayout() {
   const { x, y } = store.get('split', {});
   work.classList.toggle('bottom', prefs.layout === 'bottom');
@@ -320,24 +331,21 @@ export function applyLayout() {
   divider.setAttribute('aria-orientation', prefs.layout === 'side' ? 'vertical' : 'horizontal');
   for (const [name, value] of [['--split', x], ['--split-y', y]]) if (value) work.style.setProperty(name, `${value}%`); else work.style.removeProperty(name);
 }
-function setSplit(value) {
-  store.set('split', { ...store.get('split', {}), [prefs.layout === 'side' ? 'x' : 'y']: Math.min(78, Math.max(22, value)) });
-  applyLayout();
-}
+function setSplit(value) { store.set('split', { ...store.get('split', {}), [axis()]: value && Math.min(SPLIT[1], Math.max(SPLIT[0], value)) }); applyLayout(); }
 export function resetPanels() {
-  store.set('split', {});
+  store.set('split', undefined);
   remember({ layout: 'side', solo: false, split: false });
   work.classList.remove('max');
   applyLayout();
-  if (entry) { drawHead(); drawPanes(); }
+  if (entry) drawPanes();
 }
 export function initInspector(options) {
-  onClose = options.onClose;
-  drag(divider, (e) => { const box = work.getBoundingClientRect(); setSplit(prefs.layout === 'side' ? (e.clientX - box.left) / box.width * 100 : (e.clientY - box.top) / box.height * 100); });
-  divider.ondblclick = () => { store.set('split', {}); applyLayout(); };
+  ({ onClose, onContent } = options);
+  drag(divider, (e) => { const box = work.getBoundingClientRect(); setSplit(axis() === 'x' ? (e.clientX - box.left) / box.width * 100 : (e.clientY - box.top) / box.height * 100); });
+  divider.ondblclick = () => setSplit();
   divider.onkeydown = (e) => {
-    const step = { ArrowLeft: -3, ArrowUp: -3, ArrowRight: 3, ArrowDown: 3 }[e.key], { x = 52, y = 48 } = store.get('split', {});
-    if (step) { e.preventDefault(); setSplit((prefs.layout === 'side' ? x : y) + step); }
+    const step = { ArrowLeft: -3, ArrowUp: -3, ArrowRight: 3, ArrowDown: 3 }[e.key];
+    if (step) { e.preventDefault(); setSplit((store.get('split', {})[axis()] ?? EVEN[axis()]) + step); }
   };
   inspect();
 }

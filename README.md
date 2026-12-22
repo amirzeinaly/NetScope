@@ -16,9 +16,21 @@ If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-re
 
 ## Finding your way
 
-- Press `?` for all shortcuts. The main ones: `Ctrl+F` filters, `↑ ↓` move, `R` resends, `E` edits before resending, `P` pins, `Del` deletes with Undo, `Esc` closes the details.
-- The filter matches every word; a word starting with `-` is left out, for example `api v3 -errors`.
-- Right-click a request, a column title or a line of JSON for more. The view button changes columns, row height and how repeated TLS failures are shown.
+`Ctrl+K` lists every command. Settings has all shortcuts.
+
+**Search** takes plain words and fields, all of which must match. Start one with `-` to exclude it.
+
+| Field | Example |
+|---|---|
+| `method` `host` `path` `query` `url` `source` `type` `protocol` | `method:POST host:api -type:image` |
+| `status` | `status:200` `status:4xx` `status:>=500` |
+| `duration` `size` | `duration:>1s` `size:>100kb` |
+| `is` | `failed` `tls` `mocked` `edited` `blocked` `pinned` `paused` `pending` `redirect` `slow` `ws` `imported` |
+| `header` `request` `response` `body` | `header:token` `body:"order id"` |
+
+**Fetch/XHR** shows what the browser marks as such. Apps mark nothing, so for them it shows JSON and XML answers.
+
+**Timing** has no separate DNS, TCP and TLS lengths for captured traffic: they are part of Waiting. Imported HAR files show theirs.
 
 ## Good to know
 
@@ -31,7 +43,7 @@ If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-re
 - **Disconnecting:** Disconnect, Ctrl+C or the next start undoes the proxy, firewall rules and VPN. A system certificate stays until the device restarts, and the helper app stays installed (`adb uninstall dev.netscope.helper`). By hand: `adb shell settings put global http_proxy :0`; restarting the device clears firewall rules.
 - **Not visible:** apps with certificate pinning, and without choosing apps on a rooted device, traffic that ignores the system proxy (Flutter, QUIC, Ktor CIO).
 - **Paused messages:** the app gives up after its own timeout. Closing the page releases everything that is paused.
-- Bodies over 10 MB are forwarded in full but not captured.
+- NetScope keeps the newest 100,000 requests and 300 MB of bodies. Older bodies make room first, then older requests; pinned ones stay. Bodies over 50 MB are forwarded in full but not captured.
 - Imported rules start switched off. Read them first: a rule can redirect traffic or serve a file from this computer.
 - Saving Settings restarts the proxy, which drops open connections. While capture is paused, WebSocket messages are not held.
 - `data/` holds the CA's private key and client certificate passphrases, and HAR exports contain login tokens. Don't share them.

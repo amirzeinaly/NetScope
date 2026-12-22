@@ -49,7 +49,7 @@ function groupHead(groups, g) {
 }
 function ruleLine(r, i, count, move) {
   const more = iconBtn('more', 'More actions', () => menu([{ label: 'Duplicate', icon: 'copy', run: () => save(rules.toSpliced(rules.indexOf(r) + 1, 0, { ...r, id: crypto.randomUUID() })) }, '-', { label: 'Delete', icon: 'trash', danger: true, run: () => removeRule(r) }], undefined, more));
-  return el('div', { className: `line ${r.enabled ? '' : 'off'}`, ondblclick: (e) => { if (!e.target.closest('button, input')) openRule(r); } }, check(r.enabled, 'Enabled', (enabled) => patch((x) => x.id === r.id, { enabled })),
+  return el('div', { className: `line ${r.enabled ? '' : 'off'}`, 'data-id': r.id, ondblclick: (e) => { if (!e.target.closest('button, input')) openRule(r); } }, check(r.enabled, 'Enabled', (enabled) => patch((x) => x.id === r.id, { enabled })),
     el('div', { className: 'grow' }, el('div', { className: 'bar wraps' }, el('strong', { textContent: r.name || LABELS[r.action] }), r.name && el('span', { className: 'tag', textContent: LABELS[r.action] }), r.delay > 0 && el('span', { className: 'tag', textContent: `${r.delay} ms delay` }), el('span', { className: 'dim', textContent: describe(r) })),
       el('div', { className: 'mono dim', textContent: [r.method || (r.action.startsWith('ws') ? 'WS' : 'Any'), r.pattern, r.header && `[${r.header}]`, r.bodyMatch && `${r.action.startsWith('ws') ? 'message' : 'body'}: ${r.bodyMatch}`].filter(Boolean).join('  ') })),
     iconBtn('up', 'Move up', () => move(i, i - 1), { disabled: i === 0 }), iconBtn('down', 'Move down', () => move(i, i + 1), { disabled: i === count - 1 }), iconBtn('edit', 'Edit', () => openRule(r)), more);

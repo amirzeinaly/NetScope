@@ -1,17 +1,20 @@
 @font-face { font-family: "Inter"; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
-/* Every text colour reaches WCAG AA (4.5:1) on every background below, in both themes. */
+/* Graphite and mint. Text colours reach WCAG AA (4.5:1) on every surface they are used on, in both themes. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #0d1117); --side: light-dark(#f4f6f9, #10141c); --surface: light-dark(#f8f9fb, #151b24); --raised: light-dark(#eceff5, #1c2330);
-  --select: light-dark(#e1e8fd, #1d2947); --border: light-dark(#d9dfe8, #293140); --hover: light-dark(#1a22300a, #e6edf30a);
-  --text: light-dark(#1a2230, #e6edf3); --dim: light-dark(#556072, #9ba7b8);
-  --accent: light-dark(#3450cc, #8aa1ff); --fill: light-dark(#3f58d4, #4a62dd); --on-fill: #fff;
-  --ok: light-dark(#17702f, #4cc366); --info: light-dark(#0b5cb8, #6cb0ff); --warn: light-dark(#7d5300, #e3b341);
-  --orange: light-dark(#a04400, #f0934e); --violet: light-dark(#7434be, #c297ff); --bad: light-dark(#be2430, #ff7b72);
+  --bg: light-dark(#ffffff, #0b0e13); --bg-2: light-dark(#fbfcfd, #0d1116); --side: light-dark(#f4f6f8, #090c11); --title: light-dark(#f4f6f8, #11141a);
+  --surface: light-dark(#f6f8fa, #14181c); --raised: light-dark(#ffffff, #171b21); --hover: light-dark(#0f1a240a, #ffffff0a); --press: light-dark(#0f1a2414, #ffffff14);
+  --border: light-dark(#d3d9e0, #34383d); --subtle: light-dark(#e4e8ed, #24282e); --strong: light-dark(#b4bdc8, #454b53);
+  --text: light-dark(#131a22, #f0f2f5); --dim: light-dark(#4b5663, #a5adb8); --muted: light-dark(#5f6b79, #8d96a2); --off: light-dark(#98a2ae, #525a65);
+  --accent: light-dark(#00795c, #4ef1be); --fill: light-dark(#00795c, #50f3c0); --fill-hover: light-dark(#006a50, #6bf7cc); --fill-press: light-dark(#005a44, #2bd5a6); --on-fill: light-dark(#ffffff, #06231a);
+  --select: light-dark(#d9f3ea, #16302b); --select-strong: light-dark(#c5ebde, #113e36); --range: light-dark(#00795c1f, #4ef1be26);
+  --ok: light-dark(#0a7a53, #50e3a4); --info: light-dark(#0b62b0, #65b9ff); --warn: light-dark(#7d5700, #f5c451); --orange: light-dark(#985200, #f5b45a); --violet: light-dark(#6b3fc0, #c4a5fd); --cyan: light-dark(#0b6d7c, #67d8e5); --bad: light-dark(#c02a33, #ff6b6b);
+  --key: light-dark(#6b3fc0, #c4a5fd); --string: light-dark(#0a7a53, #63e6a6); --number: light-dark(#7d5700, #f5c451); --literal: light-dark(#b0277c, #ff82ca); --bracket: light-dark(#36414d, #dde3ea); --line-no: light-dark(#5f6b79, #818a98); --guide: light-dark(#dbe0e6, #303640);
   --mark: light-dark(#ffe58a, #5c4a12); --mark-now: light-dark(#ffb84d, #a8740f);
-  --shadow: 0 8px 28px light-dark(#1a223029, #0009);
-  /* Persian and other scripts missing from the Latin fonts fall through to Segoe UI / Tahoma. */
-  --ui: "Inter", "Segoe UI", Tahoma, sans-serif; --mono: "JetBrains Mono", Consolas, "Segoe UI", Tahoma, monospace;
-  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --r1: 4px; --r2: 6px; --r3: 8px; --control: 28px; --fast: 120ms;
+  --shadow: 0 8px 24px light-dark(#131a2226, #00000080);
+  /* Persian and other scripts missing from the Latin fonts fall through to Segoe UI and Tahoma. */
+  --ui: "Inter", "Geist", "Segoe UI", system-ui, Tahoma, sans-serif; --mono: "JetBrains Mono", "Geist Mono", Consolas, "Segoe UI", Tahoma, monospace;
+  --title-h: 42px; --side-w: 72px; --status-h: 36px; --control: 32px; --r1: 4px; --r2: 6px; --r3: 8px;
+  --code: 15px; --code-line: 23px; --hover-t: 100ms; --press-t: 120ms; --drop-t: 150ms; --modal-t: 180ms;
 }

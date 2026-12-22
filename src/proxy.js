@@ -3,55 +3,89 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
-import { setTimeout } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { getLocal } from 'mockttp';
-import { fromHar, toHar } from './har.js';
+import { fromHar, harChunks, toHar } from './har.js';
+import { isDataRequest, phasesOf } from './describe.js';
 import { checkNetwork, networkOptions } from './network.js';
 import { compileRule, transform } from './rules.js';
 import { applyRules, intercept, rulesFor } from './websocket.js';
 
-const MAX_ENTRIES = 1000;
-const MAX_STORED_BYTES = 200 * 1024 * 1024;
+const MAX_ENTRIES = 100_000;
+const MAX_STORED_BYTES = 300 * 1024 * 1024;
+const MAX_BODY_BYTES = 50 * 1024 * 1024;
+// Larger texts are fetched on their own instead of inside the details.
+const INLINE_BYTES = 1024 * 1024;
+const SEARCH_SLICE = 4 * 1024 * 1024;
 const MAX_WS_MESSAGES = 500;
 const SEND_TIMEOUT = 120_000;
 const DECODERS = { gzip: zlib.gunzip, deflate: zlib.inflate, br: zlib.brotliDecompress, zstd: zlib.zstdDecompress };
 
-export async function createProxy({ ca, port, onEvent = () => {}, canHold = () => true, maxBodySize = 10 * 1024 * 1024, upstreamCAs = [], network = {}, sourceOf = () => undefined }) {
+export async function createProxy({ ca, port, onEvent = () => {}, canHold = () => true, maxBodySize = MAX_BODY_BYTES, maxStoredBytes = MAX_STORED_BYTES, maxEntries = MAX_ENTRIES, upstreamCAs = [], network = {}, sourceOf = () => undefined }) {
   const entries = new Map();
   const held = new Map();
   // Requests a "timeout" rule never answers; kept so they can be dropped when the client leaves.
   const stuck = new Map();
   const heldMessages = new Map();
-  let rules = [], paused = false, tlsErrors = 0, messageCount = 0;
+  let rules = [], paused = false, tlsErrors = 0, messageCount = 0, entryCount = 0, storedBytes = 0, searchRun = 0;
+  // Messages that still hold a body, oldest first.
+  const stored = new Set();
 
   const summary = (e) => ({
-    id: e.id, kind: e.kind, method: e.method, url: e.url, status: e.status, error: e.error,
-    startedAt: e.startedAt, duration: e.duration, size: e.response?.body?.length, mocked: e.mocked, edited: e.edited, held: e.held,
-    blocked: e.blocked, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String(e.response.headers['content-type'] ?? ''),
+    id: e.id, n: e.n, kind: e.kind, method: e.method, url: e.url, status: e.status, error: e.error,
+    startedAt: e.startedAt, duration: e.duration, size: e.response?.size,
+    statusText: e.statusText, protocol: e.protocol, requestSize: e.request?.size, data: e.data, mocked: e.mocked, edited: e.edited, held: e.held,
+    blocked: e.blocked, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String([e.response.headers['content-type'] ?? ''].flat()[0]),
   });
   const changed = (e) => onEvent({ type: 'entry', entry: summary(e) });
 
   function add(entry) {
+    entry.n = ++entryCount;
     entries.set(entry.id, entry);
-    let bytes = 0;
-    for (const e of entries.values()) bytes += (e.request?.body?.length ?? 0) + (e.response?.body?.length ?? 0);
-    for (const e of entries.values()) {
-      if (entries.size <= MAX_ENTRIES && bytes <= MAX_STORED_BYTES) break;
-      if (e.held || e.pinned || e === entry) continue;
-      bytes -= (e.request?.body?.length ?? 0) + (e.response?.body?.length ?? 0);
-      entries.delete(e.id);
-      onEvent({ type: 'removed', id: e.id });
+    if (entries.size > maxEntries) {
+      for (const e of entries.values()) {
+        if (e.held || e.pinned || e === entry) continue;
+        drop(e);
+        break;
+      }
     }
     changed(entry);
     return entry;
+  }
+  function drop(entry) {
+    forget(entry.request);
+    forget(entry.response);
+    entries.delete(entry.id);
+    onEvent({ type: 'removed', id: entry.id });
+  }
+  function forget(msg) {
+    if (stored.delete(msg)) storedBytes -= msg.body.length;
+  }
+  // Keeps the newest bodies within the budget. Older requests stay in the list without theirs.
+  function keep(msg) {
+    if (!msg.body?.length) return msg;
+    stored.add(msg);
+    storedBytes += msg.body.length;
+    for (const old of stored) {
+      if (storedBytes <= maxStoredBytes || old === msg) break;
+      forget(old);
+      old.body = undefined;
+    }
+    return msg;
   }
 
   async function message(msg) {
     // An undecodable body is still worth showing, so fall back to the raw bytes.
     const body = (await msg.body.getDecodedBuffer().catch(() => undefined)) ?? msg.body.buffer;
-    return { headers: msg.headers, body };
+    // mockttp hands over an empty body when it is above the limit.
+    const announced = Number(msg.headers['content-length']) || 0, skipped = !body.length && announced > maxBodySize;
+    return { headers: msg.headers, raw: msg.rawHeaders, body: skipped ? undefined : body, size: skipped ? announced : body.length };
+  }
+  function replace(entry, part, msg) {
+    forget(entry[part]);
+    entry[part] = keep(msg);
   }
 
   // While capture is paused only requests that a rule acts on are recorded.
@@ -60,7 +94,11 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     // Looked up before waiting for the body: a short connection may be forgotten by then.
     const source = sourceOf(req.remotePort);
     const request = await message(req);
-    return entries.get(req.id) ?? add({ id: req.id, kind, method: req.method, url: req.url, startedAt: Date.now(), request, source });
+    const known = entries.get(req.id);
+    if (known) return known;
+    const entry = { id: req.id, kind, method: req.method, url: req.url, protocol: req.httpVersion && `HTTP/${req.httpVersion}`, startedAt: Math.round(req.timingEvents?.startTime ?? Date.now()), request, source, data: isDataRequest(req.headers), marks: req.timingEvents, heldFor: 0 };
+    keep(request);
+    return add(entry);
   }
 
   async function matching(req) {
@@ -72,8 +110,9 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
 
   function hold(entry, stage) {
     if (!canHold()) return {};
+    const since = performance.now();
     return new Promise((resolve) => {
-      held.set(entry.id, resolve);
+      held.set(entry.id, (edit) => { entry.heldFor += performance.now() - since; resolve(edit); });
       entry.held = stage;
       changed(entry);
     });
@@ -111,7 +150,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
   const defined = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
   const shown = (headers) => Object.fromEntries(Object.entries(headers).filter(([k, v]) => !k.startsWith(':') && v !== undefined));
-  const textOf = (body) => (isUtf8(body) ? body.toString() : '');
+  const textOf = (body) => (body && isUtf8(body) ? body.toString() : '');
   const breaks = (entry, ...actions) => entry.rules.some((r) => actions.includes(r.action));
 
   function transformAll(entry, action, msg, edit) {
@@ -121,8 +160,12 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
   }
   // Shows the edited message in the UI, both while it is held and afterwards.
   function apply(msg, edit) {
-    if (edit.headers) msg.headers = edit.headers;
-    if (edit.body !== undefined) msg.body = Buffer.from(edit.body);
+    if (edit.headers) Object.assign(msg, { headers: edit.headers, raw: undefined });
+    if (edit.body === undefined) return;
+    forget(msg);
+    msg.body = Buffer.from(edit.body);
+    msg.size = msg.body.length;
+    keep(msg);
   }
 
   async function beforeRequest(req) {
@@ -130,7 +173,10 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     entry.rules = await matching(req);
     const edit = {};
     for (const rule of entry.rules) {
-      if (rule.delay) await setTimeout(rule.delay);
+      if (rule.delay) {
+        await setTimeout(rule.delay);
+        entry.heldFor += rule.delay;
+      }
       if (rule.action === 'mock') {
         entry.mocked = true;
         // Read on every request, so edits to the file show up without touching the rule.
@@ -178,7 +224,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     entry.rules ??= await matching(req);
     if (!breaks(entry, 'breakResponse', 'breakBoth', 'transformResponse')) return;
     entry.status = res.statusCode;
-    entry.response = await message(res);
+    replace(entry, 'response', await message(res));
     const edit = {};
     transformAll(entry, 'transformResponse', entry.response, edit);
     entry.edited ||= Object.keys(edit).length > 0;
@@ -292,8 +338,10 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     await source.on('response', async (res) => {
       const entry = entries.get(res.id);
       if (!entry) return;
-      entry.response = await message(res);
+      replace(entry, 'response', await message(res));
       entry.status = res.statusCode;
+      entry.statusText = res.statusMessage;
+      entry.marks = res.timingEvents;
       entry.duration = Date.now() - entry.startedAt;
       changed(entry);
     });
@@ -345,11 +393,33 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
   let options = networkOptions(checkNetwork(network), upstreamCAs);
   await start(port, options);
 
-  const view = (msg) => msg && {
-    headers: shown(msg.headers),
-    size: msg.body.length,
-    ...(isUtf8(msg.body) ? { text: msg.body.toString() } : { binary: true }),
-  };
+  function view(msg) {
+    if (!msg) return undefined;
+    const { headers, raw, body, size } = msg, base = { headers: shown(headers), raw: raw?.filter(([k]) => !k.startsWith(':')), size };
+    if (!body) return { ...base, unavailable: true };
+    if (!isUtf8(body)) return { ...base, binary: true };
+    return body.length > INLINE_BYTES ? { ...base, large: true } : { ...base, text: body.toString() };
+  }
+  // One pass over headers and bodies for a text. Works in slices, so the proxy keeps serving, and stops when a newer search starts.
+  async function search({ header = '', request = '', response = '', ids }) {
+    const run = ++searchRun, terms = { header, request, response }, wanted = Object.entries(terms).filter(([, v]) => v).map(([k, v]) => [k, v.toLowerCase()]), found = [];
+    let work = 0;
+    const has = (msg, text) => {
+      if (!msg?.body?.length || !isUtf8(msg.body)) return false;
+      work += msg.body.length;
+      return msg.body.toString().toLowerCase().includes(text);
+    };
+    const inHeaders = (msg, text) => msg && Object.entries(shown(msg.headers)).some(([k, v]) => `${k}: ${v}`.toLowerCase().includes(text));
+    for (const e of ids ? ids.map((id) => entries.get(id)).filter(Boolean) : [...entries.values()]) {
+      work += 500;
+      if (wanted.every(([where, text]) => where === 'header' ? inHeaders(e.request, text) || inHeaders(e.response, text) : has(e[where], text))) found.push(e.id);
+      if (work < SEARCH_SLICE) continue;
+      work = 0;
+      await setImmediate();
+      if (!ids && run !== searchRun) return { cancelled: true };
+    }
+    return { ids: found };
+  }
 
   return {
     get port() { return server.port; },
@@ -357,14 +427,14 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     list: () => [...entries.values()].map(summary),
     detail(id) {
       const e = entries.get(id);
-      return e && { ...summary(e), request: view(e.request), response: view(e.response), messages: e.messages };
+      return e && { ...summary(e), request: view(e.request), response: view(e.response), messages: e.messages, phases: phasesOf(e) };
     },
     clear() {
-      for (const e of entries.values()) if (!e.held && !e.pinned) entries.delete(e.id);
+      for (const e of [...entries.values()]) if (!e.held && !e.pinned) drop(e);
     },
     remove(id) {
-      if (entries.get(id)?.held || !entries.delete(id)) return;
-      onEvent({ type: 'removed', id });
+      const entry = entries.get(id);
+      if (entry && !entry.held) drop(entry);
     },
     pin(id, pinned) {
       const entry = entries.get(id);
@@ -373,11 +443,17 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
       changed(entry);
     },
     body: (id, part) => entries.get(id)?.[part === 'request' ? 'request' : 'response']?.body,
-    har: () => toHar([...entries.values()]),
+    har: (ids) => toHar(ids ? ids.map((id) => entries.get(id)).filter(Boolean) : [...entries.values()]),
+    harChunks: () => harChunks(entries.values()),
+    search,
     // Adds the newest entries that fit; returns how many were added and how many were in the file.
     importHar(har) {
-      const found = fromHar(har), kept = found.slice(-MAX_ENTRIES);
-      for (const e of kept) add({ id: `har-${randomUUID()}`, imported: true, ...e });
+      const found = fromHar(har), kept = found.slice(-maxEntries);
+      for (const e of kept) {
+        keep(e.request);
+        if (e.response) keep(e.response);
+        add({ id: `har-${randomUUID()}`, imported: true, ...e });
+      }
       return { added: kept.length, total: found.length };
     },
     isPaused: () => paused,
@@ -420,7 +496,8 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
             const raw = Buffer.concat(chunks);
             const decode = DECODERS[res.headers['content-encoding']];
             const content = decode && raw.length ? await promisify(decode)(raw).catch(() => raw) : raw;
-            resolve({ status: res.statusCode, duration: Date.now() - startedAt, ...view({ headers: res.headers, body: content }) });
+            const answer = { headers: res.headers, body: content, size: content.length };
+            resolve({ status: res.statusCode, statusText: res.statusMessage, duration: Date.now() - startedAt, ...view(answer), ...(isUtf8(content) ? { text: content.toString(), large: undefined } : {}) });
           }).catch(reject).finally(() => agent.destroy());
         });
         req.setTimeout(SEND_TIMEOUT, () => req.destroy(new Error('The server did not respond')));
