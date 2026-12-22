@@ -1,0 +1,17 @@
+{
+  "name": "netscope",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.5"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test --test-timeout=15000 --test-force-exit"
+  },
+  "dependencies": {
+    "mockttp": "^4.7.0",
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,45 @@
+# NetScope
+
+See and change the HTTP(S) traffic of Android devices, browsers, command-line tools and containers, on your own computer.
+
+    npm install
+    npm start
+
+Open http://127.0.0.1:45456, go to **Sources** and pick what to capture. Needs Node 24.5+ and `adb` on the PATH (or set `ADB`).
+`UI_PORT` and `PROXY_PORT` change the ports. Run the tests with `npm test`.
+
+## Good to know
+
+- **Certificate:** on a rooted device or an emulator without Play Store, the CA is installed as a system certificate until reboot. On other devices, install `Download/netscope-ca.crt` by hand; only apps that trust user certificates can then be read.
+- **Browsers** open with their own profile in `data/`, so your normal browser is untouched. Firefox is not supported: it keeps its own certificate store.
+- **Terminals** work through environment variables. PowerShell's `Invoke-WebRequest` and other .NET or Windows-native tools use the Windows certificate store and are not captured; use `curl.exe`. Java apps must use the default proxy settings, as OkHttp and HttpURLConnection do; a JVM that is already running can't be captured.
+- **Docker** options work with Docker Desktop. On a plain Linux engine, containers can't reach a proxy that only listens on 127.0.0.1.
+- **Choosing apps:** with root, firewall rules send only those apps to NetScope, including direct connections on ports 80 and 443 that ignore the system proxy. HTTP/3 and IPv6 web traffic of those apps is refused so they fall back. Without root, a helper app (`companion/`) sets a proxy for those apps through Android's VPN feature. It replaces any other VPN and misses apps that ignore the proxy.
+- Apps that aren't chosen keep working through a tunnel that is neither decrypted nor recorded.
+- **Disconnecting:** Disconnect, Ctrl+C or the next start undoes the proxy, firewall rules and VPN. A system certificate stays until the device restarts, and the helper app stays installed (`adb uninstall dev.netscope.helper`). By hand: `adb shell settings put global http_proxy :0`; restarting the device clears firewall rules.
+- **Not visible:** apps with certificate pinning, and without choosing apps on a rooted device, traffic that ignores the system proxy (Flutter, QUIC, Ktor CIO).
+- **Paused messages:** the app gives up after its own timeout. Closing the page releases everything that is paused.
+- Bodies over 10 MB are forwarded in full but not captured.
+- Imported rules start switched off. Read them first: a rule can redirect traffic or serve a file from this computer.
+- Saving Settings restarts the proxy, which drops open connections. While capture is paused, WebSocket messages are not held.
+- `data/` holds the CA's private key and client certificate passphrases, and HAR exports contain login tokens. Don't share them.
+
+## Roadmap towards HTTP Toolkit
+
+Done:
+
+- [x] Live traffic with filters, pinning, capture pause, HAR export
+- [x] JSON highlighting, body search, image and hex preview, copy as cURL
+- [x] Rules: mock, redirect, pause and edit, rewrite headers and body, delay, close, reset, never respond
+- [x] Send page
+- [x] HAR import, rule groups with import/export, request body matching, mock from a file, copy as Kotlin (OkHttp, Ktor)
+- [x] Settings: hosts to leave encrypted, upstream proxy, extra trusted CAs, client certificates
+- [x] Capture only chosen apps, tag traffic by device and app, debug-build help for certificate pinning
+- [x] Browsers, terminals, Java and Docker on this computer
+- [x] WebSocket messages: rewrite, pause and edit, drop
+
+Not planned yet: Firefox, attaching to running JVMs and containers, API specs, breakpoints on binary bodies.
+
+## Building the helper app
+
+`companion/netscope-helper.apk` is prebuilt. To rebuild it, set `ANDROID_HOME` and `JAVA_HOME` (JDK 17+) and run `node companion/build.js`.

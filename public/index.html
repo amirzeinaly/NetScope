@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>NetScope</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<nav id="side" aria-label="Sections">
+  <div class="logo" aria-hidden="true">N</div>
+  <button data-tab="traffic" data-icon="activity">Traffic</button>
+  <button data-tab="rules" data-icon="sliders">Rules<span class="count" id="ruleCount" hidden></span></button>
+  <button data-tab="send" data-icon="send">Send</button>
+  <button data-tab="devices" data-icon="phone">Sources<span class="dot" id="deviceDot" hidden></span></button>
+  <button data-tab="settings" data-icon="gear" class="end">Settings</button>
+  <button id="theme" data-icon="moon">Theme</button>
+</nav>
+<main id="traffic"></main>
+<main id="rules" hidden></main>
+<main id="send" hidden></main>
+<main id="devices" hidden></main>
+<main id="settings" hidden></main>
+<dialog id="editor"><form method="dialog"></form></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

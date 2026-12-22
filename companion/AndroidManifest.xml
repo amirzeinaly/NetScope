@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.netscope.helper" android:versionCode="1" android:versionName="1">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+  <!-- Without this Android hides the chosen apps from the VPN builder. -->
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+  <application android:label="NetScope Helper" android:allowBackup="false">
+    <!-- adb's shell holds DUMP and ordinary apps cannot, so only the computer can start it. -->
+    <activity android:name=".StartActivity" android:exported="true" android:permission="android.permission.DUMP"
+      android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    <service android:name=".ProxyService" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">
+      <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
+    </service>
+  </application>
+</manifest>
