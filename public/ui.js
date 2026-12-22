@@ -7,6 +7,7 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 const ICONS = {
+  left: 'M15 6l-6 6 6 6', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', tree: 'M5 4v14a2 2 0 0 0 2 2h4M5 10h6M15 7h4v6h-4zM15 17h4v4h-4zM3 2h4v4H3z', archive: 'M3 5h18v4H3zM5 9v10h14V9M10 13h4', tools: 'M14.5 6.5a4 4 0 0 0-5 5L3 18l3 3 6.500-6.500a4 4 0 0 0 5-5l-2.500 2.500-2.500-.5-.5-2.500z', note: 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6', tag: 'M3 12V4h8l10 10-8 8zM7.500 7.500h.01', plug: 'M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4',
   activity: 'M3 12h4l3-7 4 14 3-7h4', rules: 'M3 7h11M18 7h3M3 17h3M10 17h11M16 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', send: 'M21 3 10 14M21 3l-7 18-4-7-7-4z',
   sources: 'M7 3v5M17 3v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v3', settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM10.3 3h3.4l.5 2.6 2 1.1 2.5-.9 1.7 3-2 1.7v2.9l2 1.7-1.7 3-2.5-.9-2 1.1-.5 2.6h-3.4l-.5-2.6-2-1.1-2.5.9-1.7-3 2-1.7v-2.9l-2-1.7 1.7-3 2.5.9 2-1.1z',
   moon: 'M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M19 5l-1 1M6 18l-1 1',
@@ -81,8 +82,8 @@ addEventListener('focusin', (e) => { if (e.target.matches?.('[data-tip]:focus-vi
 for (const type of ['pointerdown', 'scroll', 'keydown']) addEventListener(type, hideTip, true);
 
 // With `undo`, `later` only runs once the offer to undo is gone.
-export function toast(text, { undo, later, bad, ms = bad ? 6000 : 2200 } = {}) {
-  const node = el('div', { className: 'toast', role: 'status' }, icon(bad ? 'alert' : 'check'), text, undo && el('button', { className: 'link', textContent: 'Undo', onclick() { undo(); clearTimeout(timer); node.remove(); } }));
+export function toast(text, { undo, later, bad, action, ms = bad ? 6000 : 2200 } = {}) {
+  const node = el('div', { className: 'toast', role: 'status' }, icon(bad ? 'alert' : 'check'), text, undo && el('button', { className: 'link', textContent: 'Undo', onclick() { undo(); clearTimeout(timer); node.remove(); } }), action && el('button', { className: 'link', textContent: action[0], onclick() { clearTimeout(timer); node.remove(); Promise.resolve().then(action[1]).catch((e) => toast(e.message, { bad: true })); } }));
   const timer = setTimeout(() => { node.remove(); later?.(); }, undo ? 6000 : ms);
   $('toasts').append(node);
 }

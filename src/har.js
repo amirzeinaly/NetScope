@@ -29,11 +29,12 @@ const exportable = (e) => e.request && e.kind !== 'tls';
 const HEAD = { version: '1.2', creator: { name: 'NetScope', version: '1' } };
 export const toHar = (entries) => ({ log: { ...HEAD, entries: entries.filter(exportable).map(toEntry) } });
 // Piece by piece: a long session does not fit in one string.
-export function* harChunks(entries) {
+export async function* harChunks(entries, prepare = () => {}) {
   yield `{"log":${JSON.stringify(HEAD).slice(0, -1)},"entries":[`;
   let first = true;
   for (const e of entries) {
     if (!exportable(e)) continue;
+    await prepare(e.id);
     yield (first ? '' : ',\n') + JSON.stringify(toEntry(e));
     first = false;
   }

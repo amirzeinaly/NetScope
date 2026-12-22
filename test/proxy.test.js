@@ -502,14 +502,14 @@ test('reports real phases and leaves out what it cannot measure', async () => {
   assert.deepEqual([phases.dns, protocol, statusText], [undefined, 'HTTP/1.1', 'OK']);
 });
 
-test('keeps HAR phases, header case and duplicates', () => {
+test('keeps HAR phases, header case and duplicates', async () => {
   const headers = [{ name: 'X-Multi', value: '1' }, { name: 'X-Multi', value: '2' }];
   proxy.importHar({ log: { entries: [{ startedDateTime: '2026-01-01T00:00:00Z', time: 100, timings: { blocked: -1, dns: 5, connect: 30, ssl: 20, send: 1, wait: 60, receive: 4 }, request: { method: 'GET', url: 'https://a.test/', headers }, response: { status: 200, headers, content: { size: 9000 } } }] } });
   const e = proxy.detail(proxy.list()[0].id);
   assert.deepEqual([e.phases.dns, e.phases.connect, e.phases.tls, e.phases.blocked], [5, 10, 20, undefined]);
   assert.deepEqual(e.request.raw, [['X-Multi', '1'], ['X-Multi', '2']]);
   assert.deepEqual([e.response.unavailable, e.response.size], [true, 9000]);
-  const [out] = JSON.parse([...proxy.harChunks()].join('')).log.entries;
+  const [out] = JSON.parse((await Array.fromAsync(proxy.harChunks())).join('')).log.entries;
   assert.deepEqual([out.timings.connect, out.timings.ssl, out.timings.blocked, out.request.headers], [30, 20, -1, headers]);
 });
 

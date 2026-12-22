@@ -3,10 +3,24 @@ import { call, download, pickJson, prefs, remember, saveFile } from './lib.js';
 import { describe, METHOD_COLOR, SLOW, statusOf, STATUSES, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
 import { parseQuery } from './query.js';
 import { Grid } from './grid.js';
-import { applyLayout, current, focusInspector, initInspector, inspect, redraw, resetPanels } from './inspector.js';
-import { blockRule, copyBody, copyHeaders, copySnippet, editAndResend, resend } from './actions.js';
+import { applyLayout, current, detach, inspectInTab, focusInspector, initInspector, inspect, redraw, resetPanels } from './inspector.js';
+import { DuplicateIndex } from './duplicates.js';
+import { docs, onDoc, saveDoc, saveItem } from './docs.js';
+import { compare, findPartner, getBaseline, setBaseline } from './compare.js';
+import { openGenerator } from './generate.js';
+import { openEndpoint } from './explorer.js';
+import { contextActions, exporters, fill, runExporter, visibleTo } from './extensions.js';
+import { showTab } from './shell.js';
+import { openReport } from './report.js';
+import { openReplay } from './replay.js';
+import { relatedLogs } from './logcat.js';
+import { area, field, line, openDialog } from './lib.js';
+import { blockRule, copyBody, copyHeaders, copySnippet, editAndResend, load, resend } from './actions.js';
 
 const entries = new Map(), hidden = new Set(), openGroups = new Set();
+export const duplicates = new DuplicateIndex();
+// A chosen set of requests, such as one group of duplicates, until the user goes back to all.
+let only, onlyLabel = '';
 const filters = { source: new Set(), method: new Set(), status: new Set(), host: new Set(), type: new Set(), protocol: new Set(), duration: new Set(), size: new Set(), flag: new Set() };
 const LABEL = { source: 'Source', method: 'Method', status: 'Status', host: 'Host', type: 'Type', protocol: 'Protocol', duration: 'Duration', size: 'Size', flag: '' };
 const DURATIONS = { 'under 100 ms': (d) => d < 100, '100 ms to 1 s': (d) => d >= 100 && d < 1000, '1 to 10 s': (d) => d >= 1000 && d < 10_000, 'over 10 s': (d) => d >= 10_000 };
@@ -41,7 +55,7 @@ const COLUMNS = [
   { id: 'path', label: 'Path', fixed: true, sort: (e) => e.path, cell(e, grid) {
     const shown = e.kind === 'tls' ? TLS_ERRORS[e.error] ?? 'TLS handshake failed' : e.kind === 'tunnel' ? 'Left encrypted' : e.path, tag = (label) => el('span', { className: 'tag after', textContent: label });
     return Object.assign(cell('path', e.count > 1 && el('button', { type: 'button', className: 'expand', tabIndex: -1, 'aria-label': 'Show each failure' }, icon(openGroups.has(e.key) ? 'down' : 'right')), e.pinned && icon('pin'), e.count > 1 && el('span', { className: 'tag', textContent: `${number(e.count)}×` }),
-      grid.hostInPath && el('span', { className: 'dim', textContent: e.host }), shown, e.mocked ? tag('Mocked') : e.edited && tag('Edited')), { title: e.url });
+      grid.hostInPath && el('span', { className: 'dim', textContent: e.host }), shown, e.mocked ? tag('Mocked') : e.edited && tag('Edited'), e.simulated && tag('Simulated'), !e.count && e.repeats && e.repeats.kind !== 'similar' && Object.assign(tag(`×${number(e.repeats.count)}`), { title: 'Repeated request' }), e.note && icon('note'), e.tags?.map((t) => el('span', { className: 'tag after', style: tagColor(t), textContent: t }))), { title: e.url });
   } },
   { id: 'time', label: 'Time', width: 146, narrow: 118, sort: (e) => e.duration ?? -1, cell: timeCell },
   { id: 'size', label: 'Size', width: 82, narrow: 76, sort: (e) => e.size ?? -1, cell: (e) => cell('num', size(e.size)) },
@@ -56,11 +70,21 @@ const answers = new Map(), changedIds = new Set();
 const any = (set, test) => !set.size || [...set].some(test);
 function matcher() {
   const { source, method, status, host, type, protocol, duration, size: sizes, flag } = filters, plain = Object.values(filters).every((s) => !s.size);
-  if (plain && query.empty && !hidden.size) return undefined;
-  return (e) => !hidden.has(e.id) && (plain || (any(source, (v) => e.from === v || e.source?.device === v) && any(method, (v) => e.verb === v) && any(status, (v) => e.group === v) && any(host, (v) => e.host === v) && any(type, (v) => e.category === v) &&
+  if (plain && query.empty && !hidden.size && !only && !focusTest) return undefined;
+  return (e) => !hidden.has(e.id) && (!only || only.has(e.id)) && (!focusTest || focusTest(e)) && (plain || (any(source, (v) => e.from === v || e.source?.device === v) && any(method, (v) => e.verb === v) && any(status, (v) => e.group === v) && any(host, (v) => e.host === v) && any(type, (v) => e.category === v) &&
     any(protocol, (v) => e.protocol === v) && any(duration, (v) => DURATIONS[v](e.duration)) && any(sizes, (v) => SIZES[v](e.size)) && any(flag, (v) => FLAGS[v][1](e)))) && query.test(e, answers);
 }
+// One row per group of repeated requests, in place of its last one.
+function groupRepeats(list) {
+  const groups = new Map(), rest = [];
+  for (const e of list) { const g = e.repeats; if (g && g.kind !== 'similar') groups.set(g, [...(groups.get(g) ?? []), e]); else rest.push(e); }
+  for (const [g, items] of groups) { const last = items.at(-1); rest.push(items.length === 1 ? last : { ...last, id: `group ${g.id}`, last: last.id, key: g.id, count: items.length, items, size: items.reduce((n, e) => n + (e.size ?? 0), 0), duration: g.average }); }
+  return rest.sort((a, b) => a.n - b.n);
+}
+const repeat = () => { duplicates.settle(); for (const id of fresh) { const e = entries.get(id); if (e) e.repeats = duplicates.of(id); } fresh.clear(); };
+const fresh = new Set();
 function visible() {
+  repeat();
   const match = matcher(), quick = QUICK[prefs.quick][1], everything = prefs.quick === 'all', found = [], failures = [];
   let total = 0, errors = 0;
   for (const e of entries.values()) {
@@ -72,6 +96,7 @@ function visible() {
     found.push(e);
   }
   let list = found;
+  if (prefs.groupDuplicates && !only) list = groupRepeats(found);
   if (failures.length) {
     for (const [name, items] of Map.groupBy(failures, (e) => `${e.host} ${e.error} ${e.from}`)) {
       const last = items.at(-1);
@@ -191,7 +216,7 @@ export function showErrors() { clearFilters(); setQuick('errors'); }
 
 /* Filters */
 const chipBox = el('div', { className: 'chips', hidden: true });
-const filterButton = btn([icon('rules'), el('span', { className: 'label', textContent: 'Filters' })], () => openFilters(), { className: 'btn ghost filters-btn', 'data-tip': 'Filters', 'data-key': 'Ctrl+Shift+F', 'aria-label': 'Filters' });
+const filterButton = btn([icon('rules'), el('span', { className: 'label', textContent: 'Filters' })], () => openFilters(), { className: 'btn ghost filters-btn', 'data-tip': 'Filters', 'data-key': 'Ctrl+Alt+F', 'aria-label': 'Filters' });
 const nameOf = (name, value) => name === 'type' ? TYPES[value] : name === 'flag' ? FLAGS[value][0] : value;
 function filtersChanged() { remember({ filters: Object.fromEntries(KEPT.map((k) => [k, [...filters[k]]]).filter(([, v]) => v.length)) }); sourcesChanged(); refresh(); }
 export function openFilters() {
@@ -208,24 +233,57 @@ export function openFilters() {
   el('div', { className: 'bar end' }, btn('Clear all filters', () => { clearFilters(); closeMenu(); }, { className: 'btn ghost' }))), undefined, filterButton);
 }
 function drawChips() {
-  const all = Object.entries(filters).flatMap(([name, set]) => [...set].map((value) => [name, value]));
-  chipBox.hidden = !all.length;
+  const all = Object.entries(filters).flatMap(([name, set]) => [...set].map((value) => [name, value])), extra = [only && [onlyLabel || 'Chosen requests', () => showOnly()], focusTest && [`Focus: ${prefs.focus}`, () => setFocus()]].filter(Boolean);
+  chipBox.hidden = !all.length && !extra.length;
   clearSearch.hidden = !search.value;
-  chipBox.replaceChildren(...all.map(([name, value]) => el('span', { className: 'chip' }, el('span', { className: 'cut', textContent: `${LABEL[name] ? `${LABEL[name]}: ` : ''}${nameOf(name, value)}` }), el('button', { type: 'button', 'aria-label': `Remove ${nameOf(name, value)}`, onclick() { filters[name].delete(value); filtersChanged(); } }, icon('x')))), el('button', { type: 'button', className: 'link', textContent: 'Clear all', onclick: () => clearFilters() }));
+  chipBox.replaceChildren(...extra.map(([label, drop]) => el('span', { className: 'chip' }, el('span', { className: 'cut', textContent: label }), el('button', { type: 'button', 'aria-label': `Remove ${label}`, onclick: drop }, icon('x')))), ...all.map(([name, value]) => el('span', { className: 'chip' }, el('span', { className: 'cut', textContent: `${LABEL[name] ? `${LABEL[name]}: ` : ''}${nameOf(name, value)}` }), el('button', { type: 'button', 'aria-label': `Remove ${nameOf(name, value)}`, onclick() { filters[name].delete(value); filtersChanged(); } }, icon('x')))), el('button', { type: 'button', className: 'link', textContent: 'Clear all', onclick: () => clearFilters() }));
   filterButton.querySelector('.n')?.remove();
   if (all.length) filterButton.append(el('span', { className: 'n', textContent: all.length }));
 }
 export function clearFilters() {
   for (const set of Object.values(filters)) set.clear();
+  only = undefined;
+  if (prefs.focus) setFocus();
   if (prefs.quick !== 'all') setQuick('all');
   search.value = '';
   applySearch();
   filtersChanged();
 }
-export const hasFilters = () => !!search.value || prefs.quick !== 'all' || Object.values(filters).some((s) => s.size);
+export const hasFilters = () => !!only || !!prefs.focus || !!search.value || prefs.quick !== 'all' || Object.values(filters).some((s) => s.size);
 export const chosenSource = () => filters.source.size === 1 ? [...filters.source][0] : undefined;
 export function chooseSource(name) { filters.source.clear(); if (name) filters.source.add(name); filtersChanged(); }
 export const seenSources = () => new Set([...entries.values()].map((e) => e.from));
+
+/* Notes, tags, focus and chosen requests */
+export const byId = (id) => entries.get(id);
+export const allEntries = () => [...entries.values()].filter((e) => !hidden.has(e.id));
+export function showOnly(ids, label = '') { only = ids && new Set(ids); onlyLabel = label; if (ids) { search.value = ''; applySearch(); if (prefs.quick !== 'all') setQuick('all'); } refresh(); }
+export function reveal(id) { if (!entries.has(id)) throw new Error('This request is not in the open session'); clearFilters(); showTab('traffic'); setTimeout(() => { grid.select(id); }, 150); }
+const PALETTE = ['ok', 'info', 'orange', 'violet', 'cyan', 'warn', 'bad'];
+export const tagColor = (t) => { const c = docs.tags?.colors?.[t] ?? PALETTE[[...t].reduce((n, x) => n + x.codePointAt(0), 0) % PALETTE.length]; return `color:var(--${c})`; };
+const noteKey = (e) => e.id;
+function annotate(e) { const own = docs.notes?.[noteKey(e)]; e.note = own?.text; e.tags = own?.tags; }
+const annotateAll = () => { for (const e of entries.values()) annotate(e); if (current()) current().note = entries.get(current().id)?.note; refresh(); };
+export const tagged = () => [...new Set(Object.values(docs.notes ?? {}).flatMap((n) => n.tags ?? []))].sort();
+export function editNote(e) {
+  const own = docs.notes?.[noteKey(e)] ?? {}, note = area(own.text ?? '', 6, { className: 'field', dir: 'auto' }), tags = line((own.tags ?? []).join(', '), { list: 'known-tags', placeholder: 'bug, wallet' });
+  openDialog('Note and tags', [field('Note', note), field('Tags, separated by commas', tags), el('datalist', { id: 'known-tags' }, tagged().map((t) => el('option', { value: t })))], 'Save', () => { const list = [...new Set(tags.value.split(',').map((t) => t.trim()).filter(Boolean))], text = note.value.trim(); return saveItem('notes', noteKey(e), text || list.length ? { text: text || undefined, tags: list.length ? list : undefined, url: e.url, at: Date.now() } : undefined); });
+}
+let focusTest;
+const STATIC = ['css', 'js', 'image', 'font', 'media'], TRACKERS = /(^|\.)(google-analytics|googletagmanager|doubleclick|app-measurement|firebaselogging(-pa)?|crashlytics(reports-pa)?|sentry|segment|mixpanel|amplitude|adjust|appsflyer|branch|clarity|hotjar|yektanet|metrix|adtrace)\.(com|net|io|ir|googleapis\.com|ms|app)$|firebaselogging.*googleapis\.com$|crashlytics.*googleapis\.com$/;
+export function setFocus(name) {
+  const p = docs.focus?.[name];
+  focusTest = p && ((e) => (!p.hosts.length || p.hosts.some((h) => e.host === h || e.host.endsWith(`.${h}`))) && !(p.noStatic && STATIC.includes(e.category)) && !(p.noAnalytics && TRACKERS.test(e.host.split(':')[0])) && !(p.noTls && e.kind === 'tls'));
+  remember({ focus: p ? name : '' });
+  refresh();
+}
+export function editFocus(name) {
+  const p = docs.focus?.[name] ?? { hosts: [], noStatic: true, noAnalytics: true, noTls: true }, title = line(name ?? ''), hosts = area(p.hosts.join('\n'), 5, { placeholder: 'api.example.com' }), next = { ...p }, box = (key, label) => el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: p[key], onchange: (e) => { next[key] = e.target.checked; } }), label);
+  openDialog(name ? 'Edit focus' : 'New focus', [field('Name', title), field('Show only these hosts and their subdomains, one per line (empty: all)', hosts), box('noStatic', 'Hide scripts, styles, images, fonts and media'), box('noAnalytics', 'Hide known analytics and ads'), box('noTls', 'Hide TLS errors')], 'Save', async () => { const to = title.value.trim(); if (!to) throw new Error('Enter a name'); if (name && name !== to) await saveItem('focus', name, undefined); await saveItem('focus', to, { ...next, hosts: hosts.value.split(/[\s,]+/).filter(Boolean).map((h) => h.toLowerCase()) }); setFocus(to); });
+}
+export const focusItems = () => [{ title: 'Focus' }, { label: 'Everything', checked: !prefs.focus, run: () => setFocus() }, ...Object.keys(docs.focus ?? {}).map((n) => ({ label: n, checked: prefs.focus === n, run: () => setFocus(n) })), '-', { label: 'New focus…', icon: 'plus', run: () => editFocus() }, prefs.focus && { label: `Edit “${prefs.focus}”…`, icon: 'edit', run: () => editFocus(prefs.focus) }, prefs.focus && { label: `Delete “${prefs.focus}”`, icon: 'trash', danger: true, run: async () => { const n = prefs.focus; setFocus(); await saveItem('focus', n, undefined); } }];
+/* Saved searches */
+export const searchItems = () => [{ title: 'Saved searches' }, ...(docs.searches ?? []).map((s) => ({ label: s.name, icon: 'search', run: () => { showTab('traffic'); showOnly(); setSearch(s.query); } })), '-', { label: 'Save this search…', icon: 'plus', disabled: !search.value, run() { const name = line(search.value); openDialog('Save search', field('Name', name), 'Save', () => saveDoc('searches', [...(docs.searches ?? []).filter((s) => s.name !== name.value.trim()), { name: name.value.trim() || search.value, query: search.value }])); } }, ...(docs.searches?.length ? [{ label: 'Delete a search…', icon: 'trash', run() { const which = el('select', { className: 'field' }, docs.searches.map((s) => el('option', { value: s.name, textContent: s.name }))); openDialog('Delete search', field('Search', which), 'Delete', () => saveDoc('searches', docs.searches.filter((s) => s.name !== which.value))); } }] : [])];
 
 /* Actions on requests */
 export function picked() { return [...grid.selected].flatMap((id) => grid.items[grid.index.get(id)]?.items?.map((e) => e.id) ?? [id]).map((id) => entries.get(id)).filter(Boolean); }
@@ -258,6 +316,8 @@ export function exportHar(list) {
 export function importHar() {
   pickJson('.har,application/json', async (json) => { const { added, total } = await call('POST', 'import', json); toast(added === total ? `Imported ${many(added)}` : `Imported the newest ${number(added)} of ${many(total)}`); });
 }
+async function nearestShot(e) { const shots = await call('GET', 'events?kinds=screenshot'), best = shots.toSorted((a, b) => Math.abs(a.at - e.startedAt) - Math.abs(b.at - e.startedAt))[0]; if (!best) throw new Error('This session has no screenshots. Take them under Devices, Actions.'); const apart = (best.at - e.startedAt) / 1000; openDialog('Nearest screenshot', [el('p', { className: 'dim', textContent: `Taken ${Math.abs(apart).toFixed(1)} s ${apart < 0 ? 'before' : 'after'} this request was sent. Close in time does not mean one caused the other.` }), el('img', { className: 'shot', alt: 'Screenshot', src: `/api/image?id=${best.id}` })], 'Done', () => {}); }
+const withPartner = (e, test) => { const p = findPartner(e, allEntries(), test); if (!p) throw new Error('No earlier request to this endpoint fits'); return compare(p, e); };
 function contextItems() {
   const list = picked(), e = list[0], one = list.length === 1, http = one && e.kind === 'http', done = http && !e.held, path = e.path.split('?')[0], quoted = (v) => /\s/.test(v) ? `"${v}"` : v;
   const add = (term) => () => setSearch(`${search.value} ${term}`.trim()), word = one ? '' : ` ${number(list.length)}`;
@@ -266,6 +326,13 @@ function contextItems() {
     http && { label: 'Copy response headers', icon: 'copy', disabled: !e.status, run: () => copyHeaders(e, 'response') }, http && { label: 'Copy response body', icon: 'copy', disabled: !e.size, run: () => copyBody(e) }, !one && { label: `Copy${word} rows`, icon: 'copy', run: () => copyRows(list) }, '-',
     ...(http ? ['cURL', 'Fetch', 'Kotlin OkHttp', 'Kotlin Ktor'].map((name) => ({ label: `Copy as ${name}`, icon: 'code', key: name === 'cURL' ? 'Ctrl+Shift+C' : undefined, run: () => copySnippet(name, e) })) : []), http && { label: 'Copy as JSON', icon: 'code', run: async () => copy(JSON.stringify((await call('POST', 'har', { ids: [e.id] })).log.entries[0], null, 2), 'JSON copied') },
     { label: 'Copy as HAR', icon: 'code', run: async () => copy(await har(list), 'HAR copied') }, { label: one ? 'Export as HAR' : `Export${word} as HAR`, icon: 'download', run: () => exportHar(list) }, http && { label: 'Save response', icon: 'download', key: 'Ctrl+S', disabled: !e.size, run: () => saveResponse(e) }, '-',
+    list.length === 2 && list.every((x) => x.kind === 'http') && { label: 'Compare selected', icon: 'split', run: () => compare(...[...list].sort((a, b) => a.n - b.n)) },
+    done && { label: 'Compare with previous', icon: 'split', run: () => withPartner(e) }, done && { label: 'Compare with last successful', icon: 'split', run: () => withPartner(e, (x) => x.status >= 200 && x.status < 400) }, done && { label: 'Compare with pinned', icon: 'split', disabled: !allEntries().some((x) => x.pinned && x.kind === 'http' && x.id !== e.id), run: () => compare(allEntries().findLast((x) => x.pinned && x.kind === 'http' && x.id !== e.id), e) },
+    done && (getBaseline() && getBaseline().id !== e.id ? { label: 'Compare with baseline', icon: 'split', run: () => compare(getBaseline(), e) } : { label: 'Set as baseline', icon: 'split', run: () => setBaseline(e) }), done && { label: 'Show repeated requests', icon: 'copy', disabled: !e.repeats, run: () => showOnly(e.repeats.ids, 'Repeated requests') }, '-',
+    list.some((x) => x.kind === 'http') && { label: one ? 'Create bug report…' : `Create bug report from${word}…`, icon: 'alert', run: () => openReport(list) }, list.some((x) => x.kind === 'http') && { label: 'Replay requests…', icon: 'resend', run: () => openReplay(list) },
+    one && { label: 'Show related logs', icon: 'terminal', run: () => relatedLogs(e) }, one && { label: 'Show logs before', icon: 'terminal', run: () => relatedLogs(e, 'before', 30) }, one && { label: 'Show logs after', icon: 'terminal', run: () => relatedLogs(e, 'after', 30) }, one && { label: 'Nearest screenshot', icon: 'view', run: () => nearestShot(e) }, '-',
+    http && { label: 'Generate code…', icon: 'code', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, one && { label: 'Open in new tab', icon: 'plus', run: () => inspectInTab(e) }, one && { label: 'Open in new window', icon: 'max', run: () => detach(e) }, one && { label: e.note || e.tags?.length ? 'Edit note and tags…' : 'Add note or tags…', icon: 'note', run: () => editNote(e) },
+    ...exporters().map((x) => ({ label: x.name, icon: 'plug', run: async () => { const full = await Promise.all(list.slice(0, 1000).map((y) => x.permissions.length ? load(y) : y)), out = runExporter(x, full); saveFile(out.file, out.text, 'text/plain'); } })), ...contextActions().map((x) => ({ label: x.name, icon: 'plug', run: async () => copy(fill(x.entry.template, visibleTo(x, await load(e))), `${x.name}: copied`) })), '-',
     http && { label: 'Create mock rule', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Create rewrite rule', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause matching requests', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
     one && { label: 'Filter by host', icon: 'filter', run: add(`host:${quoted(e.host)}`) }, one && { label: 'Exclude host', icon: 'x', run: add(`-host:${quoted(e.host)}`) }, one && path && { label: 'Filter by path', icon: 'filter', run: add(`path:${quoted(path)}`) }, one && '-',
     { label: list.every((x) => x.pinned) ? 'Unpin' : 'Pin', icon: 'pin', key: 'Ctrl+P', run: () => togglePin(list) }, { label: one ? 'Delete request' : `Delete${word} requests`, icon: 'trash', key: 'Del', danger: true, run: deletePicked }];
@@ -309,7 +376,12 @@ const CONTENT = ['held', 'status', 'duration', 'size', 'error', 'blocked', 'url'
 function store(e) {
   const before = entries.get(e.id);
   describe(e);
+  annotate(e);
+  duplicates.update(e);
+  // One new request can change what is known about the ones before it.
+  fresh.add(e.id);
   entries.set(e.id, e);
+  if (before?.repeats || duplicates.chains.get(duplicates.keyOf.get(e.id)?.loose)?.length > 1) for (const x of duplicates.chains.get(duplicates.keyOf.get(e.id).loose).slice(-50)) fresh.add(x.id);
   if (!hidden.has(e.id)) failedCount += !!e.failed - !!before?.failed;
   return before;
 }
@@ -318,6 +390,7 @@ export function applyChanges(changed, removed) {
     const e = entries.get(id);
     if (e?.failed && !hidden.has(id)) failedCount--;
     entries.delete(id);
+    duplicates.remove(id);
     hidden.delete(id);
     grid.selected.delete(id);
     if (current()?.id === id) inspect();
@@ -335,6 +408,8 @@ export function applyChanges(changed, removed) {
 }
 export function reset(list) {
   entries.clear();
+  only = undefined;
+  duplicates.configure(docs.duplicates, []);
   failedCount = 0;
   arrived = 0;
   for (const e of list) store(e);
@@ -354,4 +429,6 @@ export function initTraffic(options) {
     el('span', { className: 'sep last' }), iconBtn('trash', 'Clear traffic, keep pinned', clearTraffic, { className: 'danger', 'data-key': 'Ctrl+L' })), chipBox, quickBar, grid.node);
   initInspector({ onClose: focusList, onContent: (content) => report({ content }) });
   applyLayout();
+  onDoc('notes', annotateAll);
+  onDoc('focus', () => setFocus(prefs.focus));
 }

@@ -2,7 +2,12 @@
 import { $, copy, el, icon, menu, number, store, toast } from './ui.js';
 import { prefs, remember } from './lib.js';
 
-export const PAGES = { traffic: ['activity', 'Traffic', 'Ctrl+1'], rules: ['rules', 'Rules', 'Ctrl+2'], send: ['send', 'Send', 'Ctrl+3'], sources: ['phone', 'Sources', 'Ctrl+4'], settings: ['settings', 'Settings', 'Ctrl+,'] };
+export const PAGES = {
+  traffic: ['activity', 'Traffic', 'Ctrl+1'], insights: ['chart', 'Insights', 'Ctrl+2'], explorer: ['tree', 'API Explorer', 'Ctrl+3'], send: ['send', 'Send', 'Ctrl+4'], rules: ['rules', 'Rules', 'Ctrl+5'], sources: ['phone', 'Devices', 'Ctrl+6'], sessions: ['archive', 'Sessions', 'Ctrl+7'],
+  compare: ['split', 'Compare'], logcat: ['terminal', 'Logcat', 'Ctrl+8'], environments: ['globe', 'Environments'], tools: ['tools', 'Data tools'], replay: ['resend', 'Replay requests'], find: ['search', 'Search everything', 'Ctrl+Shift+F'], mcp: ['plug', 'MCP server'], settings: ['settings', 'Settings', 'Ctrl+,'],
+};
+// Reached from the page menu, the command palette and where they are needed, so the sidebar stays short.
+const ASIDE = ['logcat', 'compare', 'environments', 'tools', 'replay', 'find'];
 const THEMES = { dark: ['moon', 'Dark'], light: ['sun', 'Light'], system: ['monitor', 'System'] };
 const run = (work) => () => Promise.resolve().then(work).catch((err) => toast(err.message, { bad: true }));
 
@@ -73,6 +78,10 @@ const bar = {
   selected: el('span', { className: 'item' }), encoding: el('span', { className: 'item', 'data-tip': 'Text encoding of the selected response' }), format: el('span', { className: 'item', 'data-tip': 'Content type of the selected response' }),
 };
 bar.state.append(dot, stateText);
+// Shown all the time, so nobody forgets that production is active or that the network is being slowed down.
+const envPart = part(() => menu(handlers.environments(), undefined, envPart), 'Active environment'), netPart = part(() => menu(handlers.network(), undefined, netPart), 'Network simulation');
+export function setEnvironment(name, production) { envPart.textContent = name; envPart.className = production ? 'bad' : ''; }
+export function setNetwork(name) { netPart.textContent = name ? `Simulating ${name}` : 'Normal network'; netPart.className = name ? 'warn' : ''; }
 let info = { connection: 'connecting', recording: true, proxy: '', total: 0, shown: 0, errors: 0, selected: 0 };
 export function setStatus(change) {
   info = { ...info, ...change };
@@ -92,14 +101,18 @@ export function setStatus(change) {
   bar.format.textContent = content?.format ?? '';
 }
 
-export function initShell({ sources, palette, shown, ...status }) {
+const workspaceButton = el('button', { type: 'button', className: 'pick-title workspace', 'data-tip': 'Workspace' }, icon('box'), el('span', { className: 'cut workspace-name' }), icon('down'));
+export function initShell({ sources, palette, shown, workspaces, ...status }) {
   openSources = sources;
   Object.assign(onShow, shown);
   Object.assign(handlers, status);
-  $('title').append(el('div', { className: 'left' }, el('span', { className: 'brand' }, logo(), 'NetScope'), el('span', { className: 'sep' }), pageButton), sourceButton, el('div', { className: 'right' }, el('button', { type: 'button', className: 'palette-key', 'data-tip': 'Commands', onclick: palette }, icon('command'), 'Ctrl K')));
-  const { settings, ...pages } = nav;
-  $('side').append(...Object.values(pages), themeButton, settings);
-  $('status').append(bar.state, bar.proxy, bar.total, bar.errors, bar.selected, el('span', { className: 'grow' }), bar.encoding, bar.format);
+  $('title').append(el('div', { className: 'left' }, el('span', { className: 'brand' }, logo(), 'NetScope'), el('span', { className: 'sep' }), pageButton, workspaceButton), sourceButton, el('div', { className: 'right' }, el('button', { type: 'button', className: 'palette-key', 'data-tip': 'Commands', onclick: palette }, icon('command'), 'Ctrl K')));
+  const { settings, mcp, ...pages } = nav;
+  $('side').append(...Object.entries(pages).filter(([id]) => !ASIDE.includes(id)).map(([, b]) => b), mcp, themeButton, settings);
+  mcp.classList.add('push');
+  themeButton.classList.remove('push');
+  workspaceButton.onclick = () => menu(workspaces(), undefined, workspaceButton);
+  $('status').append(bar.state, bar.proxy, bar.total, bar.errors, bar.selected, el('span', { className: 'grow' }), envPart, netPart, bar.encoding, bar.format);
   document.body.classList.toggle('no-side', !prefs.sidebar);
   document.body.classList.toggle('desktop', / Electron\//.test(navigator.userAgent));
   system.onchange = drawTheme;

@@ -1,5 +1,6 @@
+import { adbTool, deviceActions, wireless } from './center.js';
 import { computerSources, sourceLine } from './computer.js';
-import { $, btn, el, icon, toast } from './ui.js';
+import { $, btn, el, icon, toast, menu } from './ui.js';
 import { call, openDialog } from './lib.js';
 
 const list = el('div', { className: 'lines' });
@@ -31,19 +32,19 @@ async function chooseApps(d) {
 }
 
 export async function renderDevices() {
-  const devices = await call('GET', 'devices'), connected = devices.filter((d) => d.connected), ready = (d) => d.status === 'device';
+  const [devices, status] = await Promise.all([call('GET', 'devices'), call('GET', 'device/status')]), connected = devices.filter((d) => d.connected), ready = (d) => d.status === 'device';
   known = devices;
   onCount(connected.length, connected.some((d) => d.cert !== 'system'));
   list.replaceChildren(...devices.map((d) => sourceLine('phone', d.model.replaceAll('_', ' '), [el('span', { className: 'mono', textContent: ready(d) ? d.serial : `${d.serial} (${d.status})` }), d.connected && el('span', { className: 'small', textContent: `  ${d.apps.length ? d.apps.join(', ') : 'All apps'}` }), d.connected && d.cert !== 'system' && manual()],
     d.connected && (d.cert === 'system' ? state('ok', 'check', 'Connected') : state('warn', 'alert', 'Install the certificate')),
-    btn(d.connected ? 'Change apps' : 'Choose apps', () => chooseApps(d), { disabled: !ready(d) }),
+    btn('Actions', (e) => menu(deviceActions(d, status), undefined, e.currentTarget), { disabled: !ready(d) }), btn(d.connected ? 'Change apps' : 'Choose apps', () => chooseApps(d), { disabled: !ready(d) }),
     d.connected ? btn('Disconnect', async () => { await call('POST', 'disconnect', { serial: d.serial }); toast('Disconnected. Traffic takes its normal route again.'); await renderDevices(); }) : btn('Connect', () => connect(d), { className: 'btn primary', disabled: !ready(d) }))));
   if (!devices.length) list.append(el('div', { className: 'empty' }, icon('phone'), el('strong', { textContent: 'No devices found' }), el('p', { textContent: 'Turn on USB debugging, connect the device and refresh.' })));
 }
 export function initDevices(count) {
   onCount = count;
-  $('sources').append(el('div', { className: 'wrapper' }, el('h1', { textContent: 'Sources' }),
-    el('section', {}, el('div', { className: 'bar grouphead' }, el('h2', { className: 'grow', textContent: 'Android devices' }), btn([icon('resend'), 'Refresh'], renderDevices, { className: 'btn ghost' })), list, el('p', { className: 'dim small', textContent: 'Connect captures the whole device, Choose apps only what you pick. Disconnect when you are done.' })),
+  $('sources').append(el('div', { className: 'wrapper' }, el('h1', { textContent: 'Devices and sources' }),
+    el('section', {}, el('div', { className: 'bar grouphead' }, el('h2', { className: 'grow', textContent: 'Android devices' }), btn('adb', adbTool, { className: 'btn ghost', 'data-tip': 'Android Debug Bridge' }), btn('Wi-Fi…', () => wireless(renderDevices), { className: 'btn ghost' }), btn([icon('resend'), 'Refresh'], renderDevices, { className: 'btn ghost' })), list, el('p', { className: 'dim small', textContent: 'Connect captures the whole device, Choose apps only what you pick. Disconnect when you are done.' })),
     el('section', {}, el('div', { className: 'bar grouphead' }, el('h2', { textContent: 'This computer' })), computerSources())));
   renderDevices().catch((err) => list.replaceChildren(el('div', { className: 'empty' }, icon('alert'), el('strong', { textContent: 'Could not list the devices' }), el('p', { textContent: err.message }), btn('Try again', renderDevices))));
 }

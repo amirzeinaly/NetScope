@@ -12,8 +12,8 @@ export const line = (value, props = {}) => el('input', { spellcheck: false, auto
 
 export const bodyPath = (id, part) => `/api/body?id=${encodeURIComponent(id)}&part=${part}`;
 export const download = (href, name = '') => el('a', { href, download: name }).click();
-export function saveFile(name, text) {
-  const href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+export function saveFile(name, text, type = 'application/json') {
+  const href = URL.createObjectURL(new Blob([text], { type }));
   download(href, name);
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }

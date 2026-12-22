@@ -1,7 +1,13 @@
 import { $, btn, clock, copy, drag, el, icon, iconBtn, menu, size, store, time, toast } from './ui.js';
-import { area, bodyPath, call, download, field, headersToText, line, prefs, remember, textToHeaders } from './lib.js';
+import { area, bodyPath, call, download, field, headersToText, line, prefs, remember, saveFile, textToHeaders } from './lib.js';
 import { pretty } from './json.js';
 import { METHOD_COLOR, SLOW, statusOf, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
+import { messageView } from './messages.js';
+import { formatGraphQl, graphQl, parseEvents } from './protocols.js';
+import { openGenerator } from './generate.js';
+import { openEndpoint } from './explorer.js';
+import { jsonQuery, jsonTable } from './tools.js';
+import { editNote } from './traffic.js';
 import { Viewer, viewerTools } from './viewer.js';
 import { headerSections, keyValues } from './headers.js';
 import { timing } from './timing.js';
@@ -21,7 +27,23 @@ const head = el('header', { className: 'ihead' }), banner = el('div', { classNam
 const dropViewers = () => { for (const v of viewers) v.destroy(); viewers = []; live = undefined; };
 const say = (name, title, text, ...actions) => el('div', { className: 'empty' }, icon(name), el('strong', { textContent: title }), text && el('p', { textContent: text }), actions);
 
+/* Requests kept open side by side as tabs. The strip only shows once there are two. */
+const strip = el('div', { className: 'reqtabs', role: 'tablist', 'aria-label': 'Open requests', hidden: true }), closed = [];
+let open = [], at = 0;
+const short = (e) => `${e.verb ?? e.method} ${e.path?.split('?')[0].split('/').at(-1) || e.host || ''}`;
+function drawStrip() {
+  if (entry && !open.length) open = [{ e: entry }];
+  strip.hidden = open.length < 2;
+  strip.replaceChildren(...open.map((t, i) => { const node = el('div', { className: `reqtab ${i === at ? 'on' : ''}`, draggable: true, role: 'tab', 'aria-selected': String(i === at), title: t.e.url, onclick: () => goTo(i), onauxclick: (x) => { if (x.button === 1) closeTab(i); }, oncontextmenu: (x) => { x.preventDefault(); menu([{ label: t.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', run: () => { t.pinned = !t.pinned; drawStrip(); } }, { label: 'Duplicate tab', icon: 'copy', run: () => { open.splice(i + 1, 0, { e: t.e }); drawStrip(); } }, { label: 'Close other tabs', icon: 'x', run: () => { closed.push(...open.filter((y) => y !== t && !y.pinned)); open = open.filter((y) => y === t || y.pinned); goTo(open.indexOf(t)); } }, { label: 'Reopen closed tab', icon: 'resend', disabled: !closed.length, run: reopenTab }], { x: x.clientX, y: x.clientY }); }, ondragstart: (x) => { x.dataTransfer.setData('text/x-tab', String(i)); }, ondragover: (x) => x.preventDefault(), ondrop: (x) => { const from = Number(x.dataTransfer.getData('text/x-tab')); const now = open[at]; open.splice(i, 0, ...open.splice(from, 1)); at = open.indexOf(now); drawStrip(); } }, t.pinned && icon('pin'), el('span', { className: 'cut', textContent: short(t.e) }), !t.pinned && el('button', { type: 'button', 'aria-label': 'Close tab', onclick: (x) => { x.stopPropagation(); closeTab(i); } }, icon('x'))); return node; }));
+}
+function goTo(i) { at = Math.max(0, Math.min(i, open.length - 1)); const t = open[at]; if (t) inspect(t.e); }
+function closeTab(i) { const [gone] = open.splice(i, 1); closed.push(gone); if (!open.length) return inspect(); if (i < at || at >= open.length) at--; goTo(at); }
+export const reopenTab = () => { const t = closed.pop(); if (!t) throw new Error('No tab was closed'); open.push(t); goTo(open.length - 1); };
+export function inspectInTab(e) { if (entry && !open.length) open = [{ e: entry }]; open.push({ e }); goTo(open.length - 1); }
+// A window of its own, for another screen. Its size and place are kept.
+export function detach(e) { const p = store.get('detached', { w: 760, h: 720, x: screenX + 60, y: screenY + 60 }), w = window.open(`/?inspect=${encodeURIComponent(e.id)}`, '_blank', `popup,width=${p.w},height=${p.h},left=${p.x},top=${p.y}`); if (!w) throw new Error('The window was blocked'); }
 export function inspect(e) {
+  if (e) { if (open[at] && !open[at].pinned) open[at].e = e; else if (open[at] && open[at].e.id !== e.id) { open.push({ e }); at = open.length - 1; } } else if (open.length) { open = []; at = 0; strip.hidden = true; }
   const box = $('inspector');
   entry = e;
   special = undefined;
@@ -29,10 +51,11 @@ export function inspect(e) {
   if (!e) {
     version++;
     dropViewers();
-    return box.replaceChildren(say('side', 'No request selected', 'Select a request to see its details.'));
+    return box.replaceChildren(strip, say('side', 'No request selected', 'Select a request to see its details.'));
   }
   if (prefs.solo) { remember({ solo: false }); applyLayout(); }
-  if (!panes.isConnected) box.replaceChildren(head, banner, tabBar, panes);
+  if (!panes.isConnected) box.replaceChildren(strip, head, banner, tabBar, panes);
+  drawStrip();
   drawHead();
   reload();
 }
@@ -90,6 +113,7 @@ function drawBanner() {
 function moreItems() {
   const e = entry, http = e.kind === 'http', viewer = currentViewer(), side = prefs.layout === 'side', maxed = work.classList.contains('max');
   return [http && !e.held && { label: 'Edit and resend in Send', icon: 'edit', key: 'E', run: () => editAndResend(e) }, http && { label: 'Mock response', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Rewrite', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause matching requests', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
+    http && { label: 'Generate code…', icon: 'code', key: 'Ctrl+G', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, http && { label: 'Response as a table', icon: 'split', disabled: !e.size, run: () => { remember({ body: 'Table' }); openTab('Response'); } }, http && { label: 'Query the response (JSONPath)', icon: 'search', disabled: !e.size, run: () => { remember({ body: 'Query' }); openTab('Response'); } }, { label: 'Note and tags…', icon: 'note', run: () => editNote(entry) }, { label: 'Open in a new window', icon: 'max', run: () => detach(entry) }, '-',
     ...(http ? Object.keys(SNIPPETS).map((name) => ({ label: `Copy as ${name}`, icon: 'code', run: () => copySnippet(name, e) })) : []), http && { label: 'Copy response body', icon: 'copy', disabled: !e.size, run: () => copyBody(e) }, http && '-',
     http && { label: 'Save response', icon: 'download', key: 'Ctrl+S', disabled: !e.size, run: () => saveResponse(e) }, http && { label: 'Save request body', icon: 'download', disabled: !e.requestSize, run: () => download(bodyPath(e.id, 'request'), 'request-body') }, e.kind !== 'tls' && { label: 'Export as HAR', icon: 'download', run: () => exportHar([e]) }, '-',
     viewer?.format === 'json' && { label: 'Expand all', icon: 'unfold', run: () => viewer.expandAll() }, viewer?.format === 'json' && { label: 'Collapse all', icon: 'fold', run: () => viewer.collapseAll() }, viewer?.format === 'json' && '-',
@@ -105,7 +129,7 @@ export const focusInspector = () => { if (prefs.solo) toggleInspector(); panes.q
 
 /* Tabs */
 const usual = () => entry.kind === 'http' && !entry.held;
-const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Headers'] : entry.kind === 'ws' ? ['Messages', 'Request', 'Headers'] : entry.kind === 'http' ? TABS : ['Details'];
+const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Headers'] : entry.kind === 'ws' ? ['Messages', 'Request', 'Headers'] : entry.kind === 'http' ? [...TABS, ...(full?.id === entry.id && graphQl(full) ? ['GraphQL'] : []), ...(full?.id === entry.id && /text\/event-stream/.test(entry.type ?? '') && full.response?.text ? ['Events'] : [])] : ['Details'];
 const activeTab = () => { const names = tabNames(), wanted = usual() ? prefs.tab : special; return names.includes(wanted) ? wanted : names[0]; };
 export function openTab(name) {
   if (!entry || !tabNames().includes(name)) return;
@@ -162,6 +186,7 @@ function bodyView(pane, bar, part, view) {
   const e = entry, m = full[part], mime = mimeOf(m), raw = () => bodyText(e, part, m);
   if (m.unavailable) return [bar, say('box', 'This body is not available', `${size(m.size)} were transferred, but the body was too large to keep or made room for newer traffic.`)];
   if (view === 'Preview') return [bar, preview(part, mime, m)];
+  if (view === 'Table' || view === 'Query') { const make = (text) => [bar, view === 'Table' ? jsonTable(text) : jsonQuery(text)]; return m.large ? later(pane, bar, raw().then(make)) : make(m.text); }
   if (m.binary) return later(pane, bar, fetch(bodyPath(e.id, part)).then((r) => r.arrayBuffer()).then((data) => codeView(pane, bar, hex(new Uint8Array(data)), 'text')));
   const show = (text) => codeView(pane, bar, text, view === 'Raw' ? 'text' : modeOf(mime, text), view === 'Raw' ? () => text : undefined);
   return m.large ? later(pane, bar, raw().then(show)) : show(m.text);
@@ -185,13 +210,14 @@ function preview(part, mime, m) {
 }
 
 /* Response */
+const JSON_VIEWS = ['Table', 'Query'];
 function response(pane) {
   const e = entry, m = full.response;
   if (!m) return e.error || e.blocked ? say('alert', 'No response', e.error ?? 'A rule ended this request.', btn('Resend', () => resend(e))) : say('clock', 'Waiting for the response', `${e.host} has not answered yet.`);
-  const mime = mimeOf(m), canPreview = m.binary ? IMAGES.includes(mime) : previewable(mime);
+  const mime = mimeOf(m), canPreview = m.binary ? IMAGES.includes(mime) : previewable(mime), isJson = !m.binary && (/json/.test(mime) || /^\s*[[{]/.test(m.text ?? ''));
   // Bytes have no formatted form, and an image is more useful than its bytes.
-  const view = m.binary ? (canPreview && !prefs.bytes ? 'Preview' : 'Raw') : prefs.body === 'Preview' && !canPreview ? 'Pretty' : prefs.body;
-  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Response' }), segments([['Pretty', undefined, m.binary], ['Raw'], ['Preview', undefined, !canPreview]], view, (name) => { remember(m.binary ? { bytes: name === 'Raw' } : { body: name }); drawPanes(); }));
+  const view = m.binary ? (canPreview && !prefs.bytes ? 'Preview' : 'Raw') : (prefs.body === 'Preview' && !canPreview) || (JSON_VIEWS.includes(prefs.body) && !isJson) ? 'Pretty' : prefs.body;
+  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Response' }), segments([['Pretty', undefined, m.binary], ['Raw'], ['Preview', undefined, !canPreview], ...(isJson ? JSON_VIEWS.map((v) => [v]) : [])], view, (name) => { remember(m.binary ? { bytes: name === 'Raw' } : { body: name }); drawPanes(); }));
   if (!m.size) return [bar, say('check', e.status === 204 ? 'No content' : 'Empty response', e.status === 204 ? 'The server answered without a body, as status 204 says.' : 'The server answered without a body.')];
   return bodyView(pane, bar, 'response', view);
 }
@@ -281,45 +307,28 @@ function heldMessage(m) {
 }
 
 /* WebSocket messages, newest first */
-const MESSAGE = 28;
 function messages() {
-  const held = el('div', { className: 'heldlist' }), space = el('div', { className: 'space' }), list = el('div', { className: 'content list', tabIndex: 0 }, space), below = el('div', { className: 'pane below', hidden: true });
-  let items = [], chosen;
-  // Virtual like the request list: a busy socket holds hundreds of messages and changes many times a second.
-  const draw = () => {
-    const from = Math.max(0, Math.floor(list.scrollTop / MESSAGE) - 5), to = from + Math.ceil(list.clientHeight / MESSAGE) + 10;
-    space.style.height = `${items.length * MESSAGE}px`;
-    space.replaceChildren(...items.slice(from, to).map((m, n) => {
-      const row = el('button', { type: 'button', className: `msg ${m.id === chosen ? 'sel' : ''} ${m.dropped ? 'gone' : ''}`, 'data-id': m.id }, icon(m.fromClient ? 'out' : 'in'), el('span', { className: 'dim', textContent: m.fromClient ? 'to server' : 'to app' }),
-        el('span', { textContent: m.text.slice(0, 400) }), el('span', { className: m.dropped ? 'bad' : m.edited ? 'warn' : 'dim', textContent: m.dropped ? 'dropped' : m.edited ? 'edited' : clock(m.at) }));
-      row.style.top = `${(from + n) * MESSAGE}px`;
-      return row;
-    }));
-  };
-  const open = (m) => {
-    const keep = live;
-    chosen = m.id;
-    below.hidden = false;
-    dropViewers();
-    live = keep;
-    below.replaceChildren(...codeView(below, el('div', { className: 'sub' }, el('span', { className: 'who', textContent: m.fromClient ? 'To server' : 'To app' }), el('span', { className: 'dim small', textContent: `${clock(m.at)}, ${size(new Blob([m.text]).size)}` })), m.text, modeOf('', m.text), () => m.text));
-    draw();
-  };
-  list.addEventListener('scroll', draw, { passive: true });
-  list.addEventListener('click', (e) => { const id = e.target.closest('.msg')?.dataset.id, m = items.find((x) => String(x.id) === id); if (m) open(m); });
-  const update = () => {
-    const before = items.length, top = list.scrollTop, counter = tabBar.querySelector('small');
-    items = (full.messages ?? []).filter((m) => !m.held).toReversed();
-    draw();
-    if (top > 4) list.scrollTop = top + (items.length - before) * MESSAGE;
-    if (counter) counter.textContent = full.messages?.length ?? 0;
-  };
+  const held = el('div', { className: 'heldlist' }), below = el('div', { className: 'pane below', hidden: true });
+  const show = (m, text, extra) => { const keep = live; below.hidden = false; dropViewers(); live = keep; below.replaceChildren(...codeView(below, el('div', { className: 'sub' }, el('span', { className: 'who', textContent: m.fromClient ? 'To server' : 'To app' }), el('span', { className: 'dim small', textContent: `${clock(m.at)}, ${size(m.size ?? new Blob([m.text]).size)}` }), extra), text, m.bytes === undefined ? modeOf('', text) : 'text', () => text)); };
+  const view = messageView({ entry: () => entry, all: () => full.messages ?? [], show, actions: [{ label: 'Pause on messages', icon: 'pause', run: () => blockRule('wsBreak', entry) }, { label: 'Rewrite messages', icon: 'rules', run: () => blockRule('wsRewrite', entry) }] });
+  const update = () => { const counter = tabBar.querySelector('small'); view.update(); if (counter) counter.textContent = full.messages?.length ?? 0; };
   held.append(...(full.messages ?? []).filter((m) => m.held).map(heldMessage));
-  requestAnimationFrame(() => { update(); new ResizeObserver(draw).observe(list); });
+  requestAnimationFrame(() => { view.update(true); new ResizeObserver(view.draw).observe(view.list); });
   live = update;
-  return [el('div', { className: 'sub' }, el('span', { className: 'who', textContent: 'Newest first' }), el('div', { className: 'bar', style: 'margin-left:auto' }, btn('Pause on messages', () => blockRule('wsBreak', entry), { className: 'btn small' }), btn('Rewrite messages', () => blockRule('wsRewrite', entry), { className: 'btn small' }))), held, list, below];
+  return [view.head, held, view.list, below];
 }
-const PANES = { Response: response, Request: request, Headers: headers, Timing: () => timing(entry, full.phases), Details: details, Edit: editor, Messages: messages };
+/* GraphQL and event streams, shown when a request is one */
+function graphql(pane) {
+  const box = el('div', { className: 'content gql' });
+  box.append(...graphQl(full).map((o) => el('section', {}, el('h2', {}, el('span', { className: 'tag', textContent: o.kind }), ` ${o.name}`), o.errors.length > 0 && el('div', { className: 'bad' }, o.errors.map((e) => el('p', { textContent: `${e.message ?? 'Error'}${e.path ? ` at ${e.path.join('.')}` : ''}` }))), [['Query', o.query && formatGraphQl(o.query)], ['Variables', o.variables && JSON.stringify(o.variables, null, 2)], ['Data', o.data === undefined ? undefined : JSON.stringify(o.data, null, 2)]].filter(([, t]) => t).map(([t, text]) => el('div', {}, el('div', { className: 'bar' }, el('h3', { className: 'grow', textContent: t }), iconBtn('copy', `Copy ${t.toLowerCase()}`, () => copy(text, `${t} copied`))), el('pre', { className: 'mono', textContent: text.slice(0, 100_000) }))))));
+  return [box];
+}
+function events() {
+  const all = parseEvents(full.response.text), out = el('div', { className: 'content results' }), draw = (q = '') => { const found = all.filter((e) => `${e.event} ${e.id} ${e.data}`.toLowerCase().includes(q.toLowerCase())); out.replaceChildren(...found.slice(0, 500).map((e) => el('div', { className: 'result' }, el('span', { className: 'dim small', textContent: `${e.n} · ` }), el('b', { textContent: e.event }), e.id && el('span', { className: 'dim small', textContent: ` · id ${e.id}` }), e.retry !== undefined && el('span', { className: 'dim small', textContent: ` · retry ${e.retry} ms` }), el('pre', { className: 'mono', dir: 'auto', textContent: pretty(e.data) }), iconBtn('copy', 'Copy data', () => copy(e.data, 'Data copied')))), ...found.length > 500 ? [el('p', { className: 'dim', textContent: `The first 500 of ${found.length} are shown` })] : []); };
+  draw();
+  return [el('div', { className: 'sub' }, el('input', { className: 'field', placeholder: 'Search events', 'aria-label': 'Search events', oninput: (e) => draw(e.target.value) }), el('span', { className: 'dim small', textContent: `${all.length} events. A stream is shown once it has ended.` }), el('div', { className: 'tools' }, iconBtn('download', 'Save as JSON', () => saveFile('events.json', JSON.stringify(all, null, 2))))), out];
+}
+const PANES = { Response: response, Request: request, Headers: headers, Timing: () => timing(entry, full.phases), Details: details, Edit: editor, Messages: messages, GraphQL: graphql, Events: events };
 
 /* Panel layout */
 const work = $('traffic'), divider = document.querySelector('.divider'), SPLIT = [22, 78], EVEN = { x: 53.7, y: 50 };

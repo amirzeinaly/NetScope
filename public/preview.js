@@ -1,0 +1,59 @@
+// A live picture of the device: beside the page, floating or over everything. It only asks for pictures while it is open and playing.
+import { btn, drag, el, icon, iconBtn, menu, store, toast } from './ui.js';
+import { call, download, prefs, remember } from './lib.js';
+import { pick } from './kit.js';
+import { deviceList } from './devices.js';
+
+let box, serial = '', playing = false, timer, recording = false, angle = 0, zoom = 1, failures = 0;
+const picture = el('img', { alt: 'Device screen' }), message = el('p', { className: 'dim small', role: 'status' }), mode = () => prefs.previewMode ?? 'docked';
+const RATES = [['0.5', 'Every 2 s'], ['1', '1 per second'], ['2', '2 per second'], ['4', 'As fast as possible']];
+const look = () => { picture.style.rotate = `${angle}deg`; picture.style.scale = zoom; };
+async function frame() {
+  if (!playing || !box) return;
+  const began = performance.now(), shown = serial;
+  try {
+    const res = await fetch(`/api/device/frame?serial=${encodeURIComponent(serial)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    if (!box || shown !== serial) return;
+    const old = picture.src;
+    picture.src = URL.createObjectURL(blob);
+    if (old) URL.revokeObjectURL(old);
+    message.textContent = `Live, ${Math.round(performance.now() - began)} ms per picture`;
+    failures = 0;
+  } catch (e) { message.textContent = e.message; if (++failures > 4) { playing = false; draw(); return; } }
+  timer = setTimeout(frame, Math.max(30, 1000 / Number(prefs.previewRate ?? 1) - (performance.now() - began)));
+}
+export function recordingChanged(e) { if (e.serial === serial) { recording = e.on; if (box) draw(); } }
+export const shoot = async (s) => { const { id } = await call('POST', 'device/screenshot', { serial: s }); toast('Screenshot saved in the session', { action: ['Download', () => download(`/api/event/file?id=${id}`, 'screenshot.png')], ms: 5000 }); return id; };
+export async function record(s, on) { if (on) { await call('POST', 'device/record', { serial: s, on }); toast('Recording. Android stops it after 3 minutes.'); } else { const { id } = await call('POST', 'device/record', { serial: s, on: false }); toast('Recording saved in the session', { action: ['Download', () => download(`/api/event/file?id=${id}`, 'recording.mp4')], ms: 5000 }); } }
+async function copyPicture() { const blob = await (await fetch(picture.src)).blob(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Screenshot copied'); }
+function setMode(m) { remember({ previewMode: m }); draw(); }
+function draw() {
+  if (!box) return;
+  const devices = deviceList().filter((d) => d.status === 'device'), m = mode(), place = store.get('preview', { x: innerWidth - 380, y: 80, w: 320, h: 620, dock: 320 });
+  box.className = `preview ${m}`;
+  document.body.style.setProperty('--dock', m === 'docked' ? `${place.dock}px` : '0px');
+  box.style.cssText = m === 'floating' ? `left:${Math.min(place.x, innerWidth - 120)}px;top:${Math.min(place.y, innerHeight - 100)}px;width:${place.w}px;height:${place.h}px` : m === 'docked' ? `width:${place.dock}px` : '';
+  const bar = el('div', { className: 'preview-bar' }, pick('Device', devices.map((d) => [d.serial, d.model.replaceAll('_', ' ')]), serial, (v) => { serial = v; }), el('span', { className: 'grow' }), iconBtn('side', 'Where to show it', (e) => menu([['docked', 'Beside the page'], ['floating', 'Floating'], ['full', 'Full screen']].map(([k, label]) => ({ label, checked: m === k, run: () => setMode(k) })), undefined, e.currentTarget)), iconBtn('x', 'Close', closePreview));
+  if (m === 'floating') drag(bar, (now, start) => { const at = start.at ??= { x: box.offsetLeft, y: box.offsetTop, px: start.clientX, py: start.clientY }; const next = { ...place, x: Math.max(0, at.x + now.clientX - at.px), y: Math.max(42, at.y + now.clientY - at.py) }; Object.assign(place, next); box.style.left = `${next.x}px`; box.style.top = `${next.y}px`; store.set('preview', next); });
+  const edge = el('div', { className: 'preview-edge', role: 'separator', 'aria-label': 'Resize' });
+  drag(edge, (now) => { if (m === 'docked') { place.dock = Math.max(220, Math.min(innerWidth * 0.6, innerWidth - now.clientX)); box.style.width = `${place.dock}px`; document.body.style.setProperty('--dock', `${place.dock}px`); } else { place.w = Math.max(220, now.clientX - box.offsetLeft); place.h = Math.max(260, now.clientY - box.offsetTop); box.style.width = `${place.w}px`; box.style.height = `${place.h}px`; } store.set('preview', place); });
+  look();
+  box.replaceChildren(bar, el('div', { className: 'screen' }, picture), message, el('div', { className: 'preview-bar tools' }, iconBtn(playing ? 'pause' : 'play', playing ? 'Pause' : 'Play', () => { playing = !playing; failures = 0; clearTimeout(timer); draw(); frame(); }), pick('Frame rate', RATES, prefs.previewRate ?? '1', (v) => remember({ previewRate: v })), iconBtn('view', 'Take screenshot', () => shoot(serial)), iconBtn('copy', 'Copy picture', copyPicture), btn(recording ? 'Stop recording' : 'Record', () => record(serial, !recording), { className: `btn small ${recording ? 'bad' : ''}` }), iconBtn('resend', 'Rotate', () => { angle = (angle + 90) % 360; look(); }), iconBtn('minus', 'Zoom out', () => { zoom = Math.max(0.5, zoom - 0.25); look(); }), iconBtn('plus', 'Zoom in', () => { zoom = Math.min(4, zoom + 0.25); look(); }), iconBtn('fold', 'Fit', () => { zoom = 1; angle = 0; look(); })), m !== 'full' && edge);
+}
+export async function openPreview(s) {
+  const devices = deviceList().filter((d) => d.status === 'device');
+  serial = s ?? devices[0]?.serial;
+  if (!serial) throw new Error('Connect a device first');
+  recording = (await call('GET', 'device/status')).recordings.includes(serial);
+  if (!box) document.body.append(box = el('aside', { 'aria-label': 'Device screen' }));
+  playing = true;
+  failures = 0;
+  draw();
+  clearTimeout(timer);
+  frame();
+}
+export function closePreview() { playing = false; clearTimeout(timer); box?.remove(); box = undefined; document.body.style.setProperty('--dock', '0px'); if (picture.src) { URL.revokeObjectURL(picture.src); picture.removeAttribute('src'); } }
+export const togglePreview = () => box ? closePreview() : openPreview();
+addEventListener('pagehide', closePreview);

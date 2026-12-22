@@ -1,6 +1,7 @@
 import { Lines, prepare } from './json.js';
 import { copy, el, icon, iconBtn, menu, number, toast } from './ui.js';
 import { letter, prefs, remember } from './lib.js';
+import { hint } from './convert.js';
 
 const WRAP_LIMIT = 5000, MAX_HITS = 10_000, LONG = 5000, LINE = 1.54, NORMAL = 13, KEEP = 20_000, WORKER_FROM = 300_000, FONT = [10, 24], EDGE = 40;
 // Browsers cannot scroll further than about 33 million pixels.
@@ -49,6 +50,8 @@ export class Viewer {
       const run = letter(e) === 'a' ? () => this.selectAll() : letter(e) === 'c' && !this.selecting && (() => copy(this.chosenText ?? this.text, this.chosenText === undefined ? 'All content copied' : 'Selection copied'));
       if (run) { e.preventDefault(); e.stopPropagation(); run(); }
     });
+    // Dates and large numbers explain themselves on hover. The text itself stays as it was sent.
+    on('mouseover', (e) => { const t = e.target.closest('.ts, .tn'); if (t && !t.title && t.textContent.length < 60) { const says = hint(t.textContent.replace(/^"|"$/g, ''), t.classList.contains('tn')); if (says) t.title = says; } });
     on('copy', (e) => this.copySelection(e));
     this.resize = new ResizeObserver(() => this.wrap || this.draw(true));
     this.resize.observe(this.node);

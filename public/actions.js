@@ -2,6 +2,7 @@ import { copy, toast } from './ui.js';
 import { bodyPath, call, headersToText } from './lib.js';
 import { pretty } from './json.js';
 import { openRule } from './rules.js';
+import { confirmSend } from './environments.js';
 import { openSend } from './send.js';
 import { SNIPPETS } from './snippets.js';
 
@@ -37,6 +38,7 @@ export async function copyHeaders(e, part) {
 }
 export async function resend(e) {
   if (e?.kind !== 'http' || e.held) throw new Error('This cannot be sent again');
+  if (!await confirmSend(e.method, e.url)) return;
   const { method, url, request } = await load(e);
   if (request.binary) throw new Error('A binary body can’t be sent again');
   const body = request.size ? await bodyText(e, 'request', request) : '';

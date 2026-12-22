@@ -9,7 +9,10 @@ import { applyFirewall, removeFirewall } from './firewall.js';
 
 const exec = promisify(execFile);
 // An app started from the desktop may not have the SDK on its PATH, so the usual places are tried as well.
-function findAdb() {
+let chosen = '';
+export function setAdb(path) { chosen = path; }
+export function findAdb() {
+  if (chosen) return chosen;
   const { ADB, PATH = '', ANDROID_HOME, ANDROID_SDK_ROOT, LOCALAPPDATA = '' } = process.env;
   const sdks = [ANDROID_HOME, ANDROID_SDK_ROOT, join(LOCALAPPDATA, 'Android', 'Sdk'), join(homedir(), 'Library', 'Android', 'sdk'), join(homedir(), 'Android', 'Sdk')];
   const folders = [...PATH.split(delimiter), ...sdks.filter(Boolean).map((sdk) => join(sdk, 'platform-tools'))].filter(Boolean);
@@ -23,7 +26,7 @@ const HELPER = 'dev.netscope.helper';
 const FIRST_APP_UID = 10_000;
 const CONSENT_TIMEOUT = 60_000;
 
-async function adb(args) {
+export async function adb(args) {
   try {
     return (await exec(findAdb(), args, { timeout: 60_000, windowsHide: true })).stdout.trim();
   } catch (e) {

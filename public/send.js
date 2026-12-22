@@ -1,5 +1,6 @@
 import { $, btn, el, icon, size, time } from './ui.js';
 import { area, call, line, textToHeaders } from './lib.js';
+import { confirmSend, known, preview, unresolved } from './environments.js';
 import { Viewer, viewerTools } from './viewer.js';
 import { showTab } from './shell.js';
 
@@ -35,8 +36,11 @@ function idle(name, title, text, action) {
   result.replaceChildren(el('div', { className: 'empty' }, icon(name), el('strong', { textContent: title }), text && el('p', { textContent: text }), action));
 }
 async function send() {
-  if (!URL.canParse(url.value)) { url.focus(); throw new Error('Enter a full URL, starting with https://'); }
-  const request = { method: method.value, url: new URL(url.value).href, headers: textToHeaders(inputs.Headers.value), body: inputs.Body.value };
+  const lost = unresolved(url.value, inputs.Headers.value, inputs.Body.value), shown = preview(url.value);
+  if (lost.length) throw new Error(`No value for ${lost.map((n) => `{{${n}}}`).join(', ')}. Set it under Environments.`);
+  if (!URL.canParse(shown)) { url.focus(); throw new Error('Enter a full URL, starting with https://'); }
+  if (!await confirmSend(method.value, url.value)) return;
+  const request = { method: method.value, url: /\{\{/.test(url.value) ? url.value : new URL(url.value).href, headers: textToHeaders(inputs.Headers.value), body: inputs.Body.value };
   idle('clock', 'Waiting for a response…');
   try { answer(await call('POST', 'send', request)); } catch (err) { idle('alert', 'No response', err.message, btn('Try again', send)); }
 }
@@ -66,11 +70,17 @@ export function openSend(r) {
 }
 export function initSend() {
   const go = btn([icon('send'), 'Send'], send, { className: 'btn primary', 'data-tip': 'Send', 'data-key': 'Ctrl+Enter' });
-  url.oninput = readParams;
+  // Suggests variables in the address, and shows what the address becomes.
+  const names = el('datalist', { id: 'var-names' }), told = el('div', { className: 'told dim mono' });
+  url.setAttribute('list', 'var-names');
+  const tell = () => { const v = url.value, open = /\{\{[^}]*$/.exec(v); names.replaceChildren(...open ? known().map((n) => el('option', { value: `${v.slice(0, open.index)}{{${n}}}` })) : []); const lost = unresolved(v); told.hidden = !v.includes('{{'); told.textContent = lost.length ? `No value for ${lost.join(', ')}` : preview(v); told.classList.toggle('bad', lost.length > 0); };
+  url.oninput = () => { readParams(); tell(); };
+  url.onfocus = tell;
+  tell();
   inputs.Params.oninput = writeParams;
   url.onkeydown = (e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) go.click(); };
   $('send').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !go.disabled) { e.preventDefault(); go.click(); } };
-  $('send').append(el('div', { className: 'top' }, method, url, go), el('section', { className: 'pane', 'aria-label': 'Request' }, el('div', { className: 'sub' }, tabs, hint), Object.values(inputs)), result);
+  $('send').append(el('div', { className: 'top' }, method, url, go, names), told, el('section', { className: 'pane', 'aria-label': 'Request' }, el('div', { className: 'sub' }, tabs, hint), Object.values(inputs)), result);
   show('Headers');
   idle('send', 'No response yet', 'The response will appear here. Requests go through the proxy, so rules apply and they show up in Traffic.');
 }

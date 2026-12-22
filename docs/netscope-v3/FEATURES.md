@@ -1,0 +1,37 @@
+# Features
+
+Status: **Tested** (automated test or checked in the running app), **Implemented** (works in code, not fully checked), **In Progress** (usable, parts missing), **Pending**, **Blocked** (with the reason).
+
+| # | Feature | Status | What is missing or was not checked |
+|---|---|---|---|
+| 2 | Compare | Tested | |
+| 3 | Repeated requests | Tested | |
+| 4 | Insights, endpoints, session comparison | Tested | |
+| 5 | Device Center: facts, apps, screenshot, recording | Tested | On one emulator |
+| 5 | APK install, clear data, deep links, Wi-Fi pairing, own adb path | Implemented | Not Tested on a device |
+| 6 | Live device screen: docked, floating, full screen | In Progress | Pictures through `screencap`, about 2 to 6 a second. No scrcpy, no quality setting |
+| 7 | Logcat and related logs | Tested | |
+| 8 | Network simulation | Tested | Works on whole requests and answers. Real packet loss is Blocked: a proxy cannot do it |
+| 9 | Rule builder: nested conditions, JSON edits, limit, log, conflicts, test | In Progress | Drag and drop order (up/down buttons instead), preview of the changed body |
+| 10 | Scenarios with 9 templates | Tested | Export and import go through rules |
+| 11 | Code generator, 26 outputs | Tested | Kotlin was compiled; JS, TS, JSON and Python were parsed. PHP and Go: Not Tested, no compiler here |
+| 12 | API Explorer with 5 exports | Tested | |
+| 13 | Schema versions and changes | Tested | |
+| 14 | Sessions on disk, crash recovery, markers, limits | In Progress | A session does not store the device, environment and rules that were active |
+| 15 | Visual replay | In Progress | Recordings are listed but not played in step |
+| 15 | Request replay to a test server | Tested | |
+| 16 | WebSocket inspector | In Progress | Reconnect history. Single frames are Blocked: the library joins them |
+| 17 | GraphQL | Tested | |
+| 17 | Server-sent events | In Progress | Shown when the stream has ended, not live |
+| 17 | gRPC, Protocol Buffers | Pending | |
+| 17 | HTTP/2 stream IDs, HTTP/3 | Blocked | mockttp does not report stream IDs and does not support HTTP/3 |
+| 18 | Environments, variables, secrets | In Progress | Autocomplete only in the address of Send |
+| 19 | MCP server, 19 tools | Tested | HTTP on loopback. No stdio |
+| 20 | Bug reports: Markdown, HTML, JSON, PDF by print | In Progress | ZIP, own templates, GitHub, GitLab, Jira and Linear |
+| 21 | Data tools, JSONPath, table view, hints | In Progress | Breadcrumb, expand to level, QR code |
+| 22 | Notes, tags, saved searches, focus, tabs, own window | In Progress | Domain tree, bookmark groups, tag colours and renaming, two requests in one split |
+| 23 | Workspaces | In Progress | Export and import of a whole workspace |
+| 24 | Global search, palette, custom shortcuts | Tested | |
+| 25 | Extensions, declarative | In Progress | No custom viewers. Code is not run, on purpose |
+| 26 | Sensitive data protection | In Progress | HAR export is not redacted (it warns). Copying a redacted request on its own |
+| 27 | Disk storage, limits, benchmarks | Tested | See PERFORMANCE.md |

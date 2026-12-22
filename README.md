@@ -5,7 +5,7 @@ See and change the HTTP(S) traffic of Android devices, browsers, command-line to
     npm install
     npm start
 
-Open http://127.0.0.1:45456, go to **Sources** and pick what to capture. Needs Node 24.5+ and `adb` on the PATH (or set `ADB`).
+Open http://127.0.0.1:45456, go to **Devices** and pick what to capture. Needs Node 24.5+ and `adb` on the PATH (or set `ADB`).
 `UI_PORT` and `PROXY_PORT` change the ports. Run the tests with `npm test`.
 
 ## Desktop app
@@ -13,6 +13,10 @@ Open http://127.0.0.1:45456, go to **Sources** and pick what to capture. Needs N
 `npm run dist` builds `dist/NetScope-<version>-portable.exe`, a single file that needs no installation or Node. It unpacks itself on every start, which takes some seconds; `dist/win-unpacked/NetScope.exe` with its folder starts faster. Both still need `adb` for Android. Their certificate, rules and settings live in `%APPDATA%\NetScope\data`, apart from those of `npm start`, and only one of the two can run at a time.
 
 If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-resources-3.4.1.7z` from electron-builder-binaries yourself and point `ELECTRON_BUILDER_NSIS_DIR` and `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` at them.
+
+## What is in it
+
+Compare, Insights, API Explorer, scenarios, network simulation, sessions, environments, code generation, Logcat, a live device screen and an MCP server. See the [feature list](docs/netscope-v3/FEATURES.md), the [guide in Persian](docs/netscope-v3/USER-GUIDE-FA.md), [MCP setup](docs/MCP-SETUP.md) and [extensions](docs/EXTENSION-DEVELOPMENT.md).
 
 ## Finding your way
 
@@ -24,8 +28,10 @@ If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-re
 |---|---|
 | `method` `host` `path` `query` `url` `source` `type` `protocol` | `method:POST host:api -type:image` |
 | `status` | `status:200` `status:4xx` `status:>=500` |
+| `after` `before` | `after:14:05 before:14:10` |
+| `tag` `note` `endpoint` | `tag:bug` `endpoint:/users/{id}` |
 | `duration` `size` | `duration:>1s` `size:>100kb` |
-| `is` | `failed` `tls` `mocked` `edited` `blocked` `pinned` `paused` `pending` `redirect` `slow` `ws` `imported` |
+| `is` | `failed` `tls` `mocked` `edited` `blocked` `pinned` `paused` `pending` `redirect` `slow` `ws` `imported` `duplicate` `cancelled` `simulated` `tagged` `noted` |
 | `header` `request` `response` `body` | `header:token` `body:"order id"` |
 
 **Fetch/XHR** shows what the browser marks as such. Apps mark nothing, so for them it shows JSON and XML answers.
@@ -34,6 +40,7 @@ If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-re
 
 ## Good to know
 
+- Traffic is saved in the data folder, login tokens included, so a session survives a crash. Sessions, Storage turns this off or limits it. Nothing is deleted without telling you.
 - **Certificate:** on a rooted device or an emulator without Play Store, the CA is installed as a system certificate until reboot. On other devices, install `Download/netscope-ca.crt` by hand; only apps that trust user certificates can then be read.
 - **Browsers** open with their own profile in `data/`, so your normal browser is untouched. Firefox is not supported: it keeps its own certificate store.
 - **Terminals** work through environment variables. PowerShell's `Invoke-WebRequest` and other .NET or Windows-native tools use the Windows certificate store and are not captured; use `curl.exe`. Java apps must use the default proxy settings, as OkHttp and HttpURLConnection do; a JVM that is already running can't be captured.
@@ -43,7 +50,7 @@ If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-re
 - **Disconnecting:** Disconnect, Ctrl+C or the next start undoes the proxy, firewall rules and VPN. A system certificate stays until the device restarts, and the helper app stays installed (`adb uninstall dev.netscope.helper`). By hand: `adb shell settings put global http_proxy :0`; restarting the device clears firewall rules.
 - **Not visible:** apps with certificate pinning, and without choosing apps on a rooted device, traffic that ignores the system proxy (Flutter, QUIC, Ktor CIO).
 - **Paused messages:** the app gives up after its own timeout. Closing the page releases everything that is paused.
-- NetScope keeps the newest 100,000 requests and 300 MB of bodies. Older bodies make room first, then older requests; pinned ones stay. Bodies over 50 MB are forwarded in full but not captured.
+- NetScope keeps the newest 100,000 requests and 300 MB of bodies. Older ones leave memory but stay on disk with their session; pinned ones stay in the list. Bodies over 50 MB are forwarded in full but not captured.
 - Imported rules start switched off. Read them first: a rule can redirect traffic or serve a file from this computer.
 - Saving Settings restarts the proxy, which drops open connections. While capture is paused, WebSocket messages are not held.
 - `data/` holds the CA's private key and client certificate passphrases, and HAR exports contain login tokens. Don't share them.
