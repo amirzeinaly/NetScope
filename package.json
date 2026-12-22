@@ -1,6 +1,6 @@
 {
   "name": "netscope",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,10 +8,50 @@
   },
   "scripts": {
     "start": "node src/main.js",
-    "test": "node --test --test-timeout=15000 --test-force-exit"
+    "test": "node --test --test-timeout=15000 --test-force-exit",
+    "desktop": "electron .",
+    "dist": "electron-builder --win"
   },
   "dependencies": {
     "mockttp": "^4.7.0",
     "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "description": "HTTP(S) debugging proxy for Android, browsers and command-line tools",
+  "author": "NetScope",
+  "main": "desktop/main.js",
+  "build": {
+    "appId": "dev.netscope.desktop",
+    "productName": "NetScope",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "src",
+      "public",
+      "desktop/main.js",
+      "companion/netscope-helper.apk",
+      "!**/*.{map,d.ts,ts,md}"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "desktop/icon.png"
+    },
+    "portable": {
+      "artifactName": "NetScope-${version}-portable.${ext}"
+    },
+    "asarUnpack": [
+      "companion/**"
+    ],
+    "compression": "normal",
+    "electronLanguages": [
+      "en-US"
+    ]
   }
 }

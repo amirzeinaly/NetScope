@@ -1,13 +1,20 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { androidCertName } from './ca.js';
 import { applyFirewall, removeFirewall } from './firewall.js';
 
 const exec = promisify(execFile);
-const ADB = process.env.ADB || 'adb';
+// An app started from the desktop may not have the SDK on its PATH, so the usual places are tried as well.
+function findAdb() {
+  const { ADB, PATH = '', ANDROID_HOME, ANDROID_SDK_ROOT, LOCALAPPDATA = '' } = process.env;
+  const sdks = [ANDROID_HOME, ANDROID_SDK_ROOT, join(LOCALAPPDATA, 'Android', 'Sdk'), join(homedir(), 'Library', 'Android', 'sdk'), join(homedir(), 'Android', 'Sdk')];
+  const folders = [...PATH.split(delimiter), ...sdks.filter(Boolean).map((sdk) => join(sdk, 'platform-tools'))].filter(Boolean);
+  return ADB || folders.map((dir) => join(dir, process.platform === 'win32' ? 'adb.exe' : 'adb')).find((file) => existsSync(file)) || 'adb';
+}
 const SYSTEM = '/system/etc/security/cacerts';
 const APEX = '/apex/com.android.conscrypt/cacerts';
 const TMP = '/data/local/tmp';
@@ -16,7 +23,14 @@ const HELPER = 'dev.netscope.helper';
 const FIRST_APP_UID = 10_000;
 const CONSENT_TIMEOUT = 60_000;
 
-const adb = async (args) => (await exec(ADB, args, { timeout: 60_000, windowsHide: true })).stdout.trim();
+async function adb(args) {
+  try {
+    return (await exec(findAdb(), args, { timeout: 60_000, windowsHide: true })).stdout.trim();
+  } catch (e) {
+    if (e.code === 'ENOENT') throw new Error('adb was not found. Install Android SDK Platform-Tools and set ANDROID_HOME, then restart NetScope.');
+    throw e;
+  }
+}
 
 // System certificates live on read-only partitions, so shadow them with a tmpfs copy that includes ours.
 // Since Android 14 each process has its own view of the APEX copy, so it is bound inside Zygote (new apps)

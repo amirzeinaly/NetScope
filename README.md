@@ -8,6 +8,12 @@ See and change the HTTP(S) traffic of Android devices, browsers, command-line to
 Open http://127.0.0.1:45456, go to **Sources** and pick what to capture. Needs Node 24.5+ and `adb` on the PATH (or set `ADB`).
 `UI_PORT` and `PROXY_PORT` change the ports. Run the tests with `npm test`.
 
+## Desktop app
+
+`npm run dist` builds `dist/NetScope-<version>-portable.exe`, a single file that needs no installation or Node. It unpacks itself on every start, which takes some seconds; `dist/win-unpacked/NetScope.exe` with its folder starts faster. Both still need `adb` for Android. Their certificate, rules and settings live in `%APPDATA%\NetScope\data`, apart from those of `npm start`, and only one of the two can run at a time.
+
+If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-resources-3.4.1.7z` from electron-builder-binaries yourself and point `ELECTRON_BUILDER_NSIS_DIR` and `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` at them.
+
 ## Good to know
 
 - **Certificate:** on a rooted device or an emulator without Play Store, the CA is installed as a system certificate until reboot. On other devices, install `Download/netscope-ca.crt` by hand; only apps that trust user certificates can then be read.
