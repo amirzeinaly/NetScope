@@ -1,0 +1,17 @@
+@font-face { font-family: "Inter"; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+/* Every text colour reaches WCAG AA (4.5:1) on every background below, in both themes. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #0d1117); --side: light-dark(#f4f6f9, #10141c); --surface: light-dark(#f8f9fb, #151b24); --raised: light-dark(#eceff5, #1c2330);
+  --select: light-dark(#e1e8fd, #1d2947); --border: light-dark(#d9dfe8, #293140); --hover: light-dark(#1a22300a, #e6edf30a);
+  --text: light-dark(#1a2230, #e6edf3); --dim: light-dark(#556072, #9ba7b8);
+  --accent: light-dark(#3450cc, #8aa1ff); --fill: light-dark(#3f58d4, #4a62dd); --on-fill: #fff;
+  --ok: light-dark(#17702f, #4cc366); --info: light-dark(#0b5cb8, #6cb0ff); --warn: light-dark(#7d5300, #e3b341);
+  --orange: light-dark(#a04400, #f0934e); --violet: light-dark(#7434be, #c297ff); --bad: light-dark(#be2430, #ff7b72);
+  --mark: light-dark(#ffe58a, #5c4a12); --mark-now: light-dark(#ffb84d, #a8740f);
+  --shadow: 0 8px 28px light-dark(#1a223029, #0009);
+  /* Persian and other scripts missing from the Latin fonts fall through to Segoe UI / Tahoma. */
+  --ui: "Inter", "Segoe UI", Tahoma, sans-serif; --mono: "JetBrains Mono", Consolas, "Segoe UI", Tahoma, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --r1: 4px; --r2: 6px; --r3: 8px; --control: 28px; --fast: 120ms;
+}

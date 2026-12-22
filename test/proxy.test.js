@@ -19,6 +19,7 @@ import { createPorts, createTunnel } from '../src/ports.js';
 import { createProxy } from '../src/proxy.js';
 import { checkRules } from '../src/rules.js';
 import { SNIPPETS } from '../public/snippets.js';
+import { formatJson, parseLines, textLines } from '../public/json.js';
 
 let ca, upstreamCA, upstream, proxy, plain, wss;
 const waiting = [], ports = createPorts();
@@ -488,6 +489,18 @@ test('quotes shell commands, and never mounts the private key into containers', 
   const mounts = dockerOptions({ port: 1, dataDir: '/d' }).match(/-v "[^"]*"/g);
   assert.equal(mounts.length, 3);
   assert.ok(mounts.every((m) => /(ca\.pem|bundle\.pem|truststore\.jks):ro"$/.test(m)));
+});
+
+test('shows JSON exactly as sent, with paths and blocks', () => {
+  const text = formatJson('{"price":100.00,"id":12345678901234567890,"a b":[{"x":"},{"},1e-7],"empty":{},"نام":"سلام, دنیا"}');
+  for (const exact of ['100.00', '12345678901234567890', '1e-7']) assert.ok(text.includes(exact));
+  const lines = parseLines(text), at = (part) => lines.find((l) => l.text.includes(part));
+  assert.equal(lines.map((l) => l.text).join('\n'), text);
+  assert.deepEqual([at('100.00').path, at('"x"').path, at('1e-7').path, at('سلام').path], ['$.price', '$["a b"][0].x', '$["a b"][1]', '$["نام"]']);
+  assert.deepEqual([at('سلام').value, at('"empty"').value, at('"empty"').end], ['"سلام, دنیا"', '{}', undefined]);
+  assert.deepEqual([lines[0].end, lines[0].count, at('"a b"').count], [lines.length - 1, 5, 2]);
+  assert.equal(formatJson('not json'), undefined);
+  assert.equal(textLines('a'.repeat(4500)).length, 3);
 });
 
 test('android certificate name matches openssl', (t) => {

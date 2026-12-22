@@ -1,363 +1,231 @@
-import { $, area, button, call, card, codeBlock, copy, download, el, fail, field, headerTable, headersToText, icon, iconButton, line, pickJson, pretty, say, size, statusClass, textToHeaders, time } from './lib.js';
-import { openRule } from './rules.js';
-import { openSend } from './send.js';
-import { SNIPPETS } from './snippets.js';
-import { passHostThrough } from './settings.js';
-import { showTab } from './app.js';
+import { $, btn, clock, copy, el, icon, iconBtn, menu, popup, size, time, toast } from './ui.js';
+import { call, download, pickJson, prefs, remember } from './lib.js';
+import { describe, isError, METHOD_COLOR, SLOW, sourceName, statusBadge, STATUSES, TLS_ERRORS, TYPES } from './entry.js';
+import { Grid } from './grid.js';
+import { applyLayout, closeInspector, current, focusInspector, initInspector, inspect, redraw, resetPanels } from './inspector.js';
+import { blockRule, copySnippet, editAndResend, resend } from './actions.js';
 
-const TLS = {
-  'cert-rejected': 'The app rejected the NetScope certificate', closed: 'The app closed the TLS connection, probably rejecting the certificate', reset: 'The app reset the TLS connection, probably rejecting the certificate',
-  'no-shared-cipher': 'No shared TLS cipher', 'handshake-timeout': 'The TLS handshake timed out',
-};
-const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/svg+xml', 'image/x-icon'];
-const KINDS = { json: 'JSON', image: 'Image', html: 'HTML', js: 'JavaScript', css: 'CSS', ws: 'WebSocket', failed: 'Failed', tunnel: 'Not decrypted', other: 'Other' };
-const HEX_BYTES = 4096;
+const entries = new Map(), hidden = new Set(), openGroups = new Set();
+const filters = { source: new Set(), method: new Set(), status: new Set(), type: new Set() };
+const FILTER_LABEL = { source: 'Source', method: 'Method', status: 'Status', type: 'Type' };
+let recording = true, connected = false, unseen = 0, queued, onCounts, openSources;
 
-const entries = new Map(), rowOf = new Map();
-let selected, version = 0, paused = false;
+/* Columns */
+const cell = (cls, ...c) => el('div', { className: `td ${cls}`, role: 'gridcell' }, c);
+const tag = (text) => el('span', { className: 'tag', textContent: text });
+const COLUMNS = [
+  { id: 'method', label: 'Method', width: 72, fixed: true, sort: (e) => e.method, cell: (e) => cell(`method ${METHOD_COLOR[e.method] ?? 'dim'}`, e.kind === 'ws' ? 'WS' : e.method) },
+  { id: 'status', label: 'Status', width: 80, fixed: true, sort: (e) => e.status ?? 0, cell: (e) => cell('', statusBadge(e)) },
+  { id: 'host', label: 'Host', width: 160, sort: (e) => e.host, cell: (e) => Object.assign(cell('dim', e.host), { title: e.host }) },
+  { id: 'path', label: 'Path', fixed: true, sort: (e) => e.path, cell(e, grid) {
+    const pin = e.pinned && icon('pin');
+    if (pin) pin.classList.add('pin');
+    const text = e.kind === 'tls' ? TLS_ERRORS[e.error] ?? 'TLS handshake failed' : e.kind === 'tunnel' ? 'Left encrypted' : e.path;
+    return Object.assign(cell('path', e.count > 1 && el('button', { type: 'button', className: 'fold', tabIndex: -1, 'aria-label': 'Show each failure' }, icon(openGroups.has(e.key) ? 'down' : 'right')), pin,
+      grid.hostInPath && el('span', { className: 'dim', textContent: e.host }), e.count > 1 && tag(`${e.count}×`), text, e.mocked ? tag('Mocked') : e.edited && tag('Edited')), { title: e.url });
+  } },
+  { id: 'app', label: 'Source', width: 150, off: true, sort: (e) => e.from, cell: (e) => Object.assign(cell('dim', e.from), { title: e.from }) },
+  { id: 'duration', label: 'Duration', width: 84, num: true, sort: (e) => e.duration ?? -1, cell(e) {
+    const slow = e.kind === 'http' && e.duration > SLOW;
+    return Object.assign(cell(`num ${slow ? 'slow' : ''}`, slow && icon('clock'), time(e.duration)), slow ? { title: 'Slower than 1 second' } : {});
+  } },
+  { id: 'size', label: 'Size', width: 76, num: true, sort: (e) => e.size ?? -1, cell: (e) => cell('num', size(e.size)) },
+  { id: 'time', label: 'Time', width: 76, num: true, sort: (e) => e.startedAt, cell: (e) => cell('num', clock(e.startedAt)) },
+];
 
-function kindOf(e) {
-  if (e.kind === 'ws' || e.kind === 'tunnel') return e.kind;
-  if (e.error || e.kind === 'tls') return 'failed';
-  return ['json', 'image', 'html', 'css'].find((k) => e.type?.includes(k)) ?? (/(java|ecma)script/.test(e.type) ? 'js' : 'other');
-}
-function statusOf(e) {
-  if (e.held) return ['Paused', 'warn'];
-  if (e.kind === 'tunnel') return ['Tunnel', 'dim'];
-  if (e.blocked) return [e.duration === undefined ? 'Hanging' : 'Blocked', 'warn'];
-  if (e.error) return ['Failed', 'bad'];
-  return e.status ? [String(e.status), statusClass(e.status)] : ['…', 'dim'];
-}
-
-const search = el('input', { type: 'search', className: 'ltr', placeholder: 'Filter by URL, e.g. api v3 -sentry', ariaLabel: 'Filter by URL', title: 'Every word must match. Start a word with - to exclude it.' });
-const select = (label, options) => el('select', { ariaLabel: label, onchange: refilter }, el('option', { value: '', textContent: label }), ...options.map(([value, textContent]) => el('option', { value, textContent })));
-const byMethod = select('All methods', ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => [m, m]));
-const byStatus = select('All statuses', [['2', '2xx success'], ['3', '3xx redirect'], ['4', '4xx client error'], ['5', '5xx server error'], ['held', 'Paused'], ['changed', 'Modified'], ['pinned', 'Pinned']]);
-const byKind = select('All types', Object.entries(KINDS));
-const bySource = select('All sources', []);
-search.oninput = refilter;
-
-const sourceName = (e) => e.source ? [e.source.app, e.source.device].filter(Boolean).join(' · ') : 'This computer';
-function addSource(name) {
-  if (![...bySource.options].some((o) => o.value === name)) bySource.append(el('option', { value: name, textContent: name }));
-}
-
-function visible(e) {
-  const text = `${e.method} ${e.url}`.toLowerCase();
+/* Filtering, grouping and sorting */
+const search = el('input', { type: 'text', className: 'field', placeholder: 'Filter by URL, for example: api v3 -errors', 'aria-label': 'Filter by URL', spellcheck: false, autocomplete: 'off' });
+const inStatus = (e, set) => set.has(e.group) || (set.has('Modified') && (e.mocked || e.edited || e.blocked)) || (set.has('Pinned') && e.pinned);
+function matcher() {
   const words = search.value.toLowerCase().split(/\s+/).filter((w) => w && w !== '-');
-  const status = byStatus.value;
-  return words.every((w) => w[0] === '-' ? !text.includes(w.slice(1)) : text.includes(w)) &&
-    (!bySource.value || sourceName(e) === bySource.value) && (!byMethod.value || e.method === byMethod.value) && (!byKind.value || kindOf(e) === byKind.value) &&
-    (!status || (status === 'held' ? e.held : status === 'pinned' ? e.pinned : status === 'changed' ? e.mocked || e.edited || e.blocked : String(e.status ?? '')[0] === status));
+  return (e) => !hidden.has(e.id) && words.every((w) => w[0] === '-' ? !e.text.includes(w.slice(1)) : e.text.includes(w)) && (!filters.source.size || filters.source.has(e.from)) &&
+    (!filters.method.size || filters.method.has(e.kind === 'ws' ? 'WS' : e.method)) && (!filters.status.size || inStatus(e, filters.status)) && (!filters.type.size || filters.type.has(e.category));
 }
-function refilter() {
-  for (const e of entries.values()) rowOf.get(e.id).hidden = !visible(e);
-  count();
+function rows() {
+  const found = [...entries.values()].filter(matcher()), { id, down } = grid.sort, key = COLUMNS.find((c) => c.id === id).sort;
+  let list = found;
+  if (prefs.tls !== 'all') {
+    list = found.filter((e) => e.kind !== 'tls');
+    if (prefs.tls === 'group') {
+      for (const [name, items] of Map.groupBy(found.filter((e) => e.kind === 'tls'), (e) => `${e.host} ${e.error} ${e.from}`)) {
+        const last = items.at(-1);
+        list.push(items.length === 1 ? last : { ...last, id: `group ${name}`, last: last.id, key: name, count: items.length, items });
+      }
+    }
+  }
+  list.sort((a, b) => {
+    const x = key(a), y = key(b), order = x < y ? -1 : x > y ? 1 : a.startedAt - b.startedAt;
+    return down ? -order : order;
+  });
+  if (openGroups.size) list = list.flatMap((e) => openGroups.has(e.key) ? [e, ...e.items.toReversed().map((c) => ({ ...c, child: true }))] : [e]);
+  return [list, found.length];
 }
-let counting;
-function count() {
-  counting ??= requestAnimationFrame(() => {
-    counting = undefined;
-    const shown = [...rowOf.values()].filter((r) => !r.hidden).length;
-    foot.textContent = shown === entries.size ? `${entries.size} requests` : `${shown} of ${entries.size} requests`;
-    empty.hidden = shown > 0;
-    empty.lastChild.hidden = entries.size > 0;
-    empty.children[1].textContent = entries.size ? 'Nothing matches this filter.' : paused ? 'Capture is paused.' : 'No requests yet. Open a browser or terminal, or connect a device.';
+// Many changes can arrive within one frame; the list is worked out once for all of them.
+export function refresh() {
+  queued ??= requestAnimationFrame(() => {
+    queued = undefined;
+    const [list, shown] = rows();
+    grid.set(list);
+    drawEmpty(list.length);
+    drawChips();
+    counts = { total: entries.size - hidden.size, shown, errors: [...entries.values()].filter((e) => isError(e) && !hidden.has(e.id)).length };
+    report();
   });
 }
+let counts = { total: 0, shown: 0, errors: 0 };
+const report = () => onCounts({ ...counts, selected: [...grid.selected].filter((id) => grid.index.has(id)).length, recording });
 
-const foot = el('div', { className: 'foot', role: 'status' });
-const empty = el('div', { className: 'empty' }, icon('activity'), el('p'), button('Choose a source', () => showTab('devices'), { className: 'primary' }));
-const rows = el('div', { className: 'rows', role: 'listbox', ariaLabel: 'Requests' }, empty);
-rows.onkeydown = (e) => {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  e.preventDefault();
-  const step = e.key === 'ArrowDown' ? 'nextElementSibling' : 'previousElementSibling';
-  let next = document.activeElement[step];
-  while (next?.hidden) next = next[step];
-  if (next?.dataset.id) { next.focus(); choose(next.dataset.id).catch(fail); }
+const grid = new Grid({
+  columns: COLUMNS,
+  onSelect(e) { inspect(e.last ? { ...entries.get(e.last), count: e.count } : entries.get(e.id)); report(); },
+  onOpen: () => focusInspector(),
+  onContext: (at) => menu(contextItems(), at),
+  onToggle(e) { if (!openGroups.delete(e.key)) openGroups.add(e.key); refresh(); },
+});
+grid.onSort = refresh;
+export const focusList = () => grid.scroll.focus();
+
+const jump = el('button', { type: 'button', className: 'btn primary jump', 'aria-label': 'Show new requests', hidden: true, onclick() { grid.scroll.scrollTop = 0; } });
+const none = el('div', { className: 'empty', hidden: true });
+grid.scroll.addEventListener('scroll', () => { if (grid.scroll.scrollTop < 5 && unseen) { unseen = 0; jump.hidden = true; } }, { passive: true });
+function drawEmpty(count) {
+  none.hidden = count > 0;
+  if (count) return;
+  const total = entries.size - hidden.size, primary = { className: 'btn primary' };
+  none.replaceChildren(...(!connected ? [icon('clock'), el('strong', { textContent: 'Connecting to NetScope…' })] : total ? [icon('search'), el('strong', { textContent: 'No matching requests' }), el('p', { textContent: `${total.toLocaleString('en')} requests are hidden by the current filters.` }), btn('Clear all filters', clearFilters)]
+    : recording ? [icon('activity'), el('strong', { textContent: 'Waiting for traffic' }), el('p', { textContent: 'Open a browser or terminal from Sources, or connect a device. Requests appear here as they happen.' }), btn('Choose a source', () => openSources(), primary)]
+      : [icon('pause'), el('strong', { textContent: 'Recording is paused' }), el('p', { textContent: 'New requests are not kept until you resume.' }), btn('Resume recording', toggleRecording, primary)]));
+}
+
+/* Actions on requests */
+export function picked() {
+  return [...grid.selected].flatMap((id) => grid.items[grid.index.get(id)]?.items?.map((e) => e.id) ?? [id]).map((id) => entries.get(id)).filter(Boolean);
+}
+// The server is only told once Undo is gone, so nothing ever has to be restored.
+export function deleteEntries(list, text) {
+  const ids = list.filter((e) => !e.pinned && !e.held).map((e) => e.id);
+  if (!ids.length) return toast(list.length ? 'Pinned and paused requests are kept' : 'Nothing to delete');
+  for (const id of ids) hidden.add(id);
+  if (current() && hidden.has(current().id)) inspect();
+  refresh();
+  toast(text(ids.length), {
+    undo() { for (const id of ids) hidden.delete(id); refresh(); },
+    later: () => call('POST', 'remove', { ids }).catch((e) => { for (const id of ids) hidden.delete(id); refresh(); toast(e.message, { bad: true }); }),
+  });
+}
+export async function togglePin(list) {
+  const pinned = !list.every((e) => e.pinned);
+  await Promise.all(list.map((e) => call('POST', 'pin', { id: e.id, pinned })));
+  toast(pinned ? 'Pinned. Clear will keep it.' : 'Unpinned');
+}
+export const copyUrls = (list) => copy(list.map((e) => e.url).join('\n'), list.length > 1 ? `${list.length} URLs copied` : 'URL copied');
+function contextItems() {
+  const list = picked(), e = list[0], many = list.length > 1, http = !many && e.kind === 'http' && !e.held;
+  const search_ = (text) => () => { search.value = text; refresh(); };
+  return [{ label: many ? `Copy ${list.length} URLs` : 'Copy URL', icon: 'copy', key: 'Ctrl+C', run: () => copyUrls(list) }, http && { label: 'Copy as cURL', icon: 'code', run: () => copySnippet('cURL', e) },
+    http && { label: 'Resend', icon: 'resend', key: 'R', run: () => resend(e) }, http && { label: 'Edit and resend', icon: 'edit', key: 'E', run: () => editAndResend(e) }, '-',
+    http && { label: 'Mock response', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Rewrite', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause on this URL', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
+    { label: 'Show only this host', icon: 'filter', run: search_(e.host) }, { label: 'Hide this host', icon: 'x', run: search_(`${search.value} -${e.host}`.trim()) }, '-',
+    { label: list.every((x) => x.pinned) ? 'Unpin' : 'Pin', icon: 'pin', key: 'P', run: () => togglePin(list) },
+    { label: many ? `Delete ${list.length} requests` : 'Delete', icon: 'trash', key: 'Del', danger: true, run: () => deleteEntries(list, (n) => `${n} deleted`) }];
+}
+
+/* Toolbar */
+export const toggleRecording = () => call('POST', 'pause', { paused: recording });
+const recordButton = btn(el('span', { className: 'label' }), toggleRecording, { className: 'btn ghost rec' });
+export function setPaused(paused) {
+  recording = !paused;
+  recordButton.classList.toggle('paused', paused);
+  recordButton.firstChild.textContent = paused ? 'Paused' : 'Recording';
+  recordButton.dataset.tip = paused ? 'Resume recording' : 'Pause recording';
+  recordButton.setAttribute('aria-label', recordButton.dataset.tip);
+  refresh();
+}
+export function setConnected(on) { connected = on; refresh(); }
+export function clearFilters() {
+  for (const set of Object.values(filters)) set.clear();
+  search.value = '';
+  refresh();
+}
+export function showErrors() {
+  clearFilters();
+  for (const status of ['4xx', '5xx', 'Failed']) filters.status.add(status);
+  refresh();
+}
+export function focusSearch() { search.focus(); search.select(); }
+search.oninput = refresh;
+search.onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); focusList(); if (!grid.index.has(grid.cursor) && grid.items[0]) grid.select(grid.items[0].id); }
+  if (e.key === 'Escape') { search.value = ''; refresh(); }
 };
+const clearSearch = iconBtn('x', 'Clear', () => { search.value = ''; refresh(); search.focus(); });
+const chipBox = el('div', { className: 'chips', hidden: true });
+const filterButton = btn([icon('filter'), el('span', { className: 'label', textContent: 'Filters' })], openFilters, { className: 'btn ghost', 'data-tip': 'Source, method, status and type', 'aria-label': 'Filters' });
+function openFilters() {
+  const all = [...entries.values()].filter((e) => !hidden.has(e.id)), named = (list) => list.map((v) => [v, v]);
+  const group = (name, values, matches, cls = '') => {
+    const shown = values.map(([value, label]) => [value, label, all.filter((e) => matches(e, value)).length]).filter(([value, , n]) => n || filters[name].has(value));
+    return el('div', { className: cls, role: 'group', 'aria-label': FILTER_LABEL[name] }, el('h2', { textContent: FILTER_LABEL[name] }), shown.map(([value, label, n]) => el('label', { title: label }, el('input', { type: 'checkbox', checked: filters[name].has(value),
+      onchange(e) { if (e.target.checked) filters[name].add(value); else filters[name].delete(value); refresh(); } }), el('span', { className: 'cut', textContent: label }), el('span', { className: 'n dim', textContent: n }))));
+  };
+  const methods = [...new Set(all.map((e) => e.kind === 'ws' ? 'WS' : e.method))].sort();
+  popup(el('div', { className: 'menu filters', role: 'dialog', 'aria-label': 'Filters' }, all.length ? el('div', { className: 'cols' },
+    group('source', named([...new Set(all.map(sourceName))].sort()), (e, v) => e.from === v, 'src'), group('method', named(methods), (e, v) => (e.kind === 'ws' ? 'WS' : e.method) === v),
+    group('status', named(STATUSES), (e, v) => inStatus(e, new Set([v]))), group('type', Object.entries(TYPES), (e, v) => e.category === v, 'wide')) : el('p', { className: 'dim', textContent: 'Filters appear once there is traffic.' })), undefined, filterButton);
+}
+function drawChips() {
+  const all = Object.entries(filters).flatMap(([name, set]) => [...set].map((value) => [name, value]));
+  chipBox.hidden = !all.length;
+  clearSearch.hidden = !search.value;
+  chipBox.replaceChildren(...all.map(([name, value]) => el('span', { className: 'chip' }, `${FILTER_LABEL[name]}: ${name === 'type' ? TYPES[value] : value}`,
+    el('button', { type: 'button', 'aria-label': `Remove ${FILTER_LABEL[name]}: ${value}`, onclick() { filters[name].delete(value); refresh(); } }, icon('x')))), el('button', { type: 'button', className: 'link', textContent: 'Clear all', onclick: clearFilters }));
+  filterButton.querySelector('.n')?.remove();
+  if (all.length) filterButton.append(el('span', { className: 'n', textContent: all.length }));
+}
+export function setTls(mode) { remember({ tls: mode }); refresh(); }
+const viewButton = iconBtn('view', 'View options', () => menu([{ title: 'Row height' }, ...['Compact', 'Comfortable'].map((label) => ({ label, checked: grid.prefs.density === label.toLowerCase(), run: () => grid.save({ density: label.toLowerCase() }) })), '-', ...grid.columnItems(), '-',
+  { title: 'Repeated TLS failures' }, ...[['group', 'Group by host'], ['all', 'Show each one'], ['hide', 'Hide']].map(([mode, label]) => ({ label, checked: prefs.tls === mode, run: () => setTls(mode) })), '-',
+  { label: 'Reset layout', icon: 'resend', run() { grid.reset(); resetPanels(); toast('Layout reset'); } }], undefined, viewButton));
 
-const pauseButton = iconButton('pause', 'Pause capture', () => call('POST', 'pause', { paused: !paused }));
-export function setPaused(value) {
-  paused = value;
-  const label = paused ? 'Resume capture' : 'Pause capture';
-  pauseButton.replaceChildren(icon(paused ? 'play' : 'pause'));
-  pauseButton.title = pauseButton.ariaLabel = label;
-  pauseButton.setAttribute('aria-pressed', paused);
-  count();
-}
-
-// Rows are updated in place so a busy list keeps its scroll position and focus.
-function render(e) {
-  let row = rowOf.get(e.id);
-  if (!row) {
-    row = el('div', { tabIndex: 0, role: 'option', onclick: () => choose(e.id).catch(fail), onkeydown: (k) => { if (k.key === 'Enter') choose(e.id).catch(fail); } });
-    row.dataset.id = e.id;
-    rowOf.set(e.id, row);
-    rows.prepend(row);
-  }
-  const [text, cls] = statusOf(e), url = URL.parse(e.url);
-  if (!e.imported) addSource(sourceName(e));
-  row.className = `row ${kindOf(e)}`;
-  row.replaceChildren(
-    el('span', { className: 'method', textContent: e.kind === 'ws' ? 'WS' : e.method }),
-    el('span', { className: `status ${cls}` }, text, (e.mocked || e.edited) && el('small', { textContent: e.mocked ? 'mocked' : 'edited' })),
-    el('div', { className: 'where', title: e.url }, el('div', { textContent: `${e.pinned ? '📌 ' : ''}${url ? url.pathname + url.search : e.url}` }), el('div', { className: 'dim', textContent: [url?.host, e.source?.app].filter(Boolean).join(' · ') })),
-    el('span', { className: 'num', textContent: time(e.duration) }), el('span', { className: 'num', textContent: size(e.size) }));
-  row.hidden = !visible(e);
-  row.setAttribute('aria-selected', e.id === selected);
-  count();
-}
-export function reset(list) {
-  entries.clear();
-  rowOf.clear();
-  rows.replaceChildren(empty);
-  for (const e of list) { entries.set(e.id, e); render(e); }
-  if (selected && !entries.has(selected)) hint();
-  count();
-}
+/* Live updates */
+const sameContent = (a, b) => ['held', 'status', 'duration', 'size', 'error', 'blocked', 'url', 'method'].every((k) => a[k] === b[k]);
 export function update(e) {
   const before = entries.get(e.id);
-  entries.set(e.id, e);
-  render(e);
-  // Refreshing while the user edits a held message would wipe their edits.
-  if (e.id === selected && !(before?.held && before.held === e.held)) {
-    if (e.kind === 'ws' && !e.held) refreshSoon();
-    else showDetail().catch(fail);
-  }
-  if (e.held && !before?.held) say('A message is paused and waiting for you');
-}
-// A busy socket can send many messages a second.
-let refreshing;
-function refreshSoon() {
-  refreshing ??= setTimeout(() => {
-    refreshing = undefined;
-    if (!entries.get(selected)?.held) showDetail().catch(fail);
-  }, 400);
+  entries.set(e.id, describe(e));
+  if (!before && grid.scroll.scrollTop > 4) { unseen++; jump.hidden = false; jump.replaceChildren(icon('up'), `${unseen.toLocaleString('en')} new`); }
+  if (e.held && !before?.held) toast(e.kind === 'ws' ? 'A WebSocket message is paused' : 'A request is paused and waiting for you');
+  if (current()?.id === e.id) redraw(e, !!before && sameContent(before, e));
+  refresh();
 }
 export function remove(id) {
   entries.delete(id);
-  rowOf.get(id)?.remove();
-  rowOf.delete(id);
-  if (id === selected) hint();
-  count();
+  hidden.delete(id);
+  grid.selected.delete(id);
+  if (current()?.id === id) inspect();
+  refresh();
+}
+export function reset(list) {
+  entries.clear();
+  for (const e of list) entries.set(e.id, describe(e));
+  for (const id of hidden) if (!entries.has(id)) hidden.delete(id);
+  if (current() && !entries.has(current().id)) inspect();
+  refresh();
 }
 
-const detail = el('section', { id: 'detail', ariaLabel: 'Details' });
-function hint() {
-  selected = undefined;
-  version++;
-  detail.replaceChildren(el('div', { className: 'empty' }, icon('sliders'), el('p', { textContent: 'Select a request to see its details.' })));
+export function initTraffic({ counts: report_, sources }) {
+  onCounts = report_;
+  openSources = sources;
+  grid.node.append(jump, none);
+  const group = (...items) => [el('span', { className: 'sep' }), items];
+  $('requests').append(el('div', { className: 'toolbar', role: 'toolbar', 'aria-label': 'Traffic' }, recordButton,
+    el('div', { className: 'search' }, icon('search'), search, el('div', { className: 'end' }, clearSearch, el('kbd', { textContent: 'Ctrl F' }))), filterButton, viewButton,
+    group(iconBtn('upload', 'Import HAR', () => pickJson('.har,application/json', async (har) => {
+      const { added, total } = await call('POST', 'import', har), many = added === 1 ? 'request' : 'requests';
+      toast(added === total ? `Imported ${added} ${many}` : `Imported the newest ${added} of ${total} ${many}`);
+    })), iconBtn('download', 'Export HAR (contains login tokens)', () => { download('/api/har'); toast('The HAR file contains login tokens. Share it with care.', { ms: 5000 }); })),
+    group(iconBtn('trash', 'Clear all except pinned', () => deleteEntries([...entries.values()].filter((e) => !hidden.has(e.id)), (n) => `${n.toLocaleString('en')} ${n === 1 ? 'request' : 'requests'} cleared`), { className: 'danger' }))), chipBox, grid.node);
+  initInspector({ onClose: focusList });
+  applyLayout();
+  setPaused(false);
 }
-async function choose(id) {
-  const previous = selected;
-  selected = id;
-  for (const x of [previous, id]) rowOf.get(x)?.setAttribute('aria-selected', x === id);
-  await showDetail();
-  detail.scrollTop = 0;
-}
-
-// The body is stored decoded, so the original transfer headers no longer describe it.
-const mockHeaders = (h = {}) => Object.fromEntries(Object.entries(h).filter(([k]) => !['content-length', 'content-encoding', 'transfer-encoding', 'connection'].includes(k.toLowerCase())));
-
-async function showDetail() {
-  const mine = ++version, id = selected;
-  const e = await call('GET', `entry?id=${encodeURIComponent(id)}`);
-  if (mine !== version) return;
-  if (!e?.id) return hint();
-  const [text, cls] = statusOf(e), address = e.url.split('?')[0], host = URL.parse(e.url)?.hostname ?? '', params = [...(URL.parse(e.url)?.searchParams ?? [])];
-  const rule = (action, more = {}) => openRule({ action, method: e.method, pattern: address, ...more });
-  const parts = [el('div', { className: 'bar' },
-    el('span', { className: 'badge', textContent: e.method }), el('span', { className: `badge ${cls}`, textContent: text }),
-    el('span', { className: 'dim grow', textContent: [time(e.duration), new Date(e.startedAt).toLocaleTimeString(), !e.imported && sourceName(e)].filter(Boolean).join(', ') }),
-    iconButton('pin', e.pinned ? 'Unpin' : 'Pin', () => call('POST', 'pin', { id, pinned: !e.pinned }), { ariaPressed: String(!!e.pinned) }),
-    iconButton('copy', 'Copy URL', () => copy(e.url)),
-    !e.held && iconButton('trash', 'Delete', () => call('POST', 'remove', { id }))),
-  el('p', { className: 'ltr url', textContent: e.url })];
-  if (e.kind === 'http' && !e.held) parts.push(el('div', { className: 'bar' },
-    button('Resend', () => openSend({ method: e.method, url: e.url, headers: headersToText(e.request.headers), body: pretty(e.request.text ?? '') })),
-    button('Mock', () => rule('mock', { status: e.status ?? 200, headers: mockHeaders(e.response?.headers), body: pretty(e.response?.text ?? '') })),
-    button('Pause', () => rule('breakBoth')), button('Rewrite', () => rule('transformResponse')),
-    el('select', { ariaLabel: 'Copy as code', onchange(ev) { copy(SNIPPETS[ev.target.value](e)).catch(fail); ev.target.value = ''; } },
-      el('option', { value: '', textContent: 'Copy as…' }), ...Object.keys(SNIPPETS).map((name) => el('option', { value: name, textContent: name }))),
-    e.imported && el('span', { className: 'tag dim', textContent: 'Imported' })));
-  if (e.kind === 'tls') parts.push(el('div', { className: 'card alert' }, el('div', { className: 'head bad', textContent: TLS[e.error] ?? 'The TLS handshake failed' }), el('div', { className: 'in stack' },
-    el('p', { textContent: 'This request can’t be read. If the certificate isn’t installed on the device, install it from Sources, then force stop and reopen the app. If it is installed, the app probably uses certificate pinning: leave the host encrypted so the app keeps working.' }),
-    el('div', { className: 'bar' }, button('Check sources', () => showTab('devices'), { className: 'primary' }), host.includes('.') && button('Leave this host encrypted', () => passHostThrough(host))),
-    pinningHelp())));
-  else if (e.kind === 'tunnel') parts.push(el('p', { className: 'dim', textContent: 'This host is on the list of hosts to leave encrypted, so its traffic can’t be read.' }), el('div', {}, button('Open Settings', () => showTab('settings'))));
-  else if (e.error) parts.push(el('div', { className: 'card alert' }, el('div', { className: 'head bad', textContent: e.error })));
-  if (e.kind === 'ws') parts.push(el('div', { className: 'bar' }, button('Rewrite messages', () => rule('wsRewrite', { method: '' })), button('Pause on messages', () => rule('wsBreak', { method: '' }))));
-  if (e.held) parts.push(...(e.kind === 'ws' ? e.messages.filter((m) => m.held).map(heldMessage) : [heldForm(e)]));
-  if (params.length) parts.push(card('Query parameters', String(params.length), headerTable(Object.fromEntries(params.map(([k]) => [k, params.filter(([x]) => x === k).map(([, v]) => v)]))), false));
-  if (e.request && e.held !== 'request') parts.push(...messageCards('Request', 'request', e, e.request));
-  if (e.response && e.held !== 'response') parts.push(...messageCards('Response', 'response', e, e.response));
-  if (e.messages) parts.push(card('Messages', `${e.messages.length}, newest first`, el('div', { className: 'msg' }, e.messages.filter((m) => !m.held).reverse().map(messageBlock))));
-  const top = detail.scrollTop;
-  detail.replaceChildren(...parts);
-  detail.scrollTop = top;
-}
-
-const DEBUG_CONFIG = `<!-- res/xml/network_security_config.xml -->
-<network-security-config>
-    <!-- Only used when android:debuggable is true, so release builds stay strict. -->
-    <debug-overrides>
-        <trust-anchors>
-            <certificates src="system" />
-            <certificates src="user" />
-        </trust-anchors>
-    </debug-overrides>
-</network-security-config>`;
-const pinningHelp = () => el('details', {}, el('summary', { textContent: 'Is it your own app?' }), el('div', { className: 'stack' },
-  el('p', { textContent: 'Let debug builds trust certificates you install, and set it in the manifest with android:networkSecurityConfig="@xml/network_security_config". If you use an OkHttp CertificatePinner or your own TrustManager, turn it off in debug builds only.' }),
-  el('pre', { textContent: DEBUG_CONFIG }), el('div', {}, button([icon('copy'), 'Copy'], () => copy(DEBUG_CONFIG)))));
-
-function messageCards(title, part, e, m) {
-  const cards = [card(`${title} headers`, String(Object.keys(m.headers).length), headerTable(m.headers), part === 'response')];
-  if (m.size) cards.push(card(`${title} body`, size(m.size), bodyView(part, e, m)));
-  return cards;
-}
-function bodyView(part, e, m) {
-  const path = `body?id=${encodeURIComponent(e.id)}&part=${part}`, type = String(m.headers['content-type'] ?? '').split(';')[0].trim();
-  const bar = el('div', { className: 'bar' }), out = [bar];
-  if (IMAGES.includes(type)) {
-    const img = el('img', { className: 'preview', alt: 'Image preview' });
-    fetch(`/api/${path}`).then((r) => r.arrayBuffer()).then((bytes) => {
-      const src = URL.createObjectURL(new Blob([bytes], { type }));
-      img.onload = img.onerror = () => URL.revokeObjectURL(src);
-      img.src = src;
-    }).catch(fail);
-    out.push(el('div', {}, img));
-  }
-  if (m.binary) {
-    const pre = el('pre', { className: 'body', textContent: '…' });
-    if (!IMAGES.includes(type)) {
-      fetch(`/api/${path}`).then((r) => r.arrayBuffer()).then((bytes) => { pre.textContent = hex(new Uint8Array(bytes)); }).catch(fail);
-      out.push(pre);
-    }
-  } else {
-    const block = codeBlock(m.text);
-    bar.append(finder(block), button([icon('copy'), 'Copy'], () => copy(m.text)));
-    out.push(block);
-  }
-  bar.append(button([icon('download'), 'Download'], () => download(path)));
-  return out;
-}
-function hex(bytes) {
-  const lines = [];
-  for (let i = 0; i < Math.min(bytes.length, HEX_BYTES); i += 16) {
-    const chunk = [...bytes.subarray(i, i + 16)];
-    lines.push(`${i.toString(16).padStart(6, '0')}  ${chunk.map((b) => b.toString(16).padStart(2, '0')).join(' ').padEnd(47)}  ${chunk.map((b) => b > 31 && b < 127 ? String.fromCharCode(b) : '.').join('')}`);
-  }
-  return lines.join('\n') + (bytes.length > HEX_BYTES ? '\n…' : '');
-}
-// Marks matches without changing the DOM. Matches spanning two coloured tokens are not found.
-function finder(block) {
-  const info = el('span', { className: 'dim' });
-  let ranges = [], at = 0;
-  const go = () => {
-    if (!ranges.length) return;
-    const range = ranges[at % ranges.length];
-    block.scrollTop += range.getBoundingClientRect().top - block.getBoundingClientRect().top - block.clientHeight / 3;
-    info.textContent = `${at % ranges.length + 1} of ${ranges.length}`;
-  };
-  const input = el('input', { type: 'search', className: 'find', placeholder: 'Search body', ariaLabel: 'Search body',
-    oninput() {
-      const q = input.value.toLowerCase(), walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      ranges = []; at = 0;
-      while (q && walker.nextNode()) {
-        const text = walker.currentNode.data.toLowerCase();
-        for (let i = text.indexOf(q); i >= 0 && ranges.length < 2000; i = text.indexOf(q, i + q.length)) {
-          const range = new Range();
-          range.setStart(walker.currentNode, i);
-          range.setEnd(walker.currentNode, i + q.length);
-          ranges.push(range);
-        }
-      }
-      CSS.highlights.set('find', new Highlight(...ranges));
-      info.textContent = q ? 'No matches' : '';
-      go();
-    },
-    onkeydown(e) { if (e.key === 'Enter') { at++; go(); } } });
-  return el('div', { className: 'bar grow' }, input, info);
-}
-
-function messageBlock(m) {
-  const block = codeBlock(m.text);
-  block.classList.add(m.fromClient ? 'sent' : 'got');
-  if (m.dropped) block.classList.add('dropped');
-  block.prepend(m.fromClient ? '→ ' : '← ', m.edited ? el('span', { className: 'warn', textContent: 'edited ' }) : '');
-  return block;
-}
-function heldMessage(m) {
-  const text = area(pretty(m.text), 6), original = text.value;
-  const resume = async (edit) => {
-    if (!(await call('POST', 'message', { id: m.id, edit })).ok) throw new Error('This message is no longer waiting');
-  };
-  return el('div', { className: 'card held' }, el('div', { className: 'head warn', textContent: m.fromClient ? 'Message to the server, paused' : 'Message to the app, paused' }), el('div', { className: 'in stack' },
-    field('Message', text), el('div', { className: 'bar' }, button('Continue', () => resume(text.value === original ? {} : { text: text.value }), { className: 'primary' }), button('Drop', () => resume({ drop: true })))));
-}
-
-function heldForm(e) {
-  const isRequest = e.held === 'request', m = isRequest ? e.request : e.response;
-  const method = line(e.method), url = line(e.url), status = line(e.status, { type: 'number', min: 200, max: 599 });
-  const headers = area(headersToText(m.headers), 7), body = area(m.binary ? '' : pretty(m.text), 14);
-  const original = { method: method.value, url: url.value, status: status.value, headers: headers.value, body: body.value };
-  // Only changed fields are sent, so an untouched body is forwarded byte for byte.
-  const collect = () => {
-    const edit = {};
-    if (isRequest && method.value !== original.method) edit.method = method.value.trim().toUpperCase();
-    if (isRequest && url.value !== original.url) edit.url = new URL(url.value).href;
-    if (!isRequest && status.value !== original.status) edit.status = Number(status.value);
-    if (headers.value !== original.headers) edit.headers = textToHeaders(headers.value);
-    if (body.value !== original.body) edit.body = body.value;
-    return edit;
-  };
-  const resume = async (edit) => {
-    if (!(await call('POST', 'resume', { id: e.id, edit })).ok) throw new Error('This message is no longer waiting');
-  };
-  return el('div', { className: 'card held' }, el('div', { className: 'head warn', textContent: isRequest ? 'Request paused' : 'Response paused' }), el('div', { className: 'in stack' },
-    isRequest ? [field('Method', method), field('URL', url)] : field('Status code', status), field('Headers', headers),
-    field(m.binary ? 'Binary body. Leave empty to forward it unchanged.' : 'Body', body),
-    el('div', { className: 'bar' }, button('Continue', () => resume(collect()), { className: 'primary' }), button('Continue unchanged', () => resume({})), button('Close connection', () => resume({ close: true })))));
-}
-
-function splitter() {
-  const set = (percent) => {
-    const value = `${Math.min(75, Math.max(25, percent))}%`;
-    $('traffic').style.setProperty('--split', value);
-    localStorage.split = value;
-  };
-  if (localStorage.split) set(parseFloat(localStorage.split));
-  return el('div', { className: 'splitter', role: 'separator', tabIndex: 0, ariaOrientation: 'vertical', ariaLabel: 'Resize columns',
-    onpointerdown(e) { e.currentTarget.setPointerCapture(e.pointerId); },
-    onpointermove(e) {
-      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      const box = $('traffic').getBoundingClientRect();
-      set((e.clientX - box.left) / box.width * 100);
-    },
-    onkeydown(e) {
-      const step = { ArrowLeft: -4, ArrowRight: 4 }[e.key];
-      if (step) set(parseFloat(localStorage.split ?? 46) + step);
-    } });
-}
-
-export function initTraffic() {
-  $('traffic').append(el('section', { className: 'list' },
-    el('div', { className: 'tools' },
-      el('div', { className: 'bar' }, el('div', { className: 'search grow' }, search), pauseButton,
-        iconButton('upload', 'Import HAR', () => pickJson('.har,application/json', async (har) => {
-          const { added, total } = await call('POST', 'import', har);
-          say(added === total ? `Imported ${added} ${added === 1 ? 'request' : 'requests'}` : `Imported the newest ${added} of ${total} requests`);
-        })),
-        iconButton('download', 'Export HAR (contains login tokens)', () => {
-          download('har');
-          say('The HAR file contains login tokens. Share it with care.');
-        }),
-        iconButton('trash', 'Clear all except pinned', async () => { await call('POST', 'clear'); reset((await call('GET', 'state')).entries); })),
-      el('div', { className: 'bar' }, bySource, byMethod, byStatus, byKind)),
-    rows, foot), splitter(), detail);
-  hint();
-  count();
-}
+export { closeInspector };

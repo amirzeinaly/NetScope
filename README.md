@@ -14,6 +14,12 @@ Open http://127.0.0.1:45456, go to **Sources** and pick what to capture. Needs N
 
 If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-resources-3.4.1.7z` from electron-builder-binaries yourself and point `ELECTRON_BUILDER_NSIS_DIR` and `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` at them.
 
+## Finding your way
+
+- Press `?` for all shortcuts. The main ones: `Ctrl+F` filters, `↑ ↓` move, `R` resends, `E` edits before resending, `P` pins, `Del` deletes with Undo, `Esc` closes the details.
+- The filter matches every word; a word starting with `-` is left out, for example `api v3 -errors`.
+- Right-click a request, a column title or a line of JSON for more. The view button changes columns, row height and how repeated TLS failures are shown.
+
 ## Good to know
 
 - **Certificate:** on a rooted device or an emulator without Play Store, the CA is installed as a system certificate until reboot. On other devices, install `Download/netscope-ca.crt` by hand; only apps that trust user certificates can then be read.

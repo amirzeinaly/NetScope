@@ -1,15 +1,16 @@
-import { button, call, copy, el, fail } from './lib.js';
+import { btn, copy, el, icon, toast } from './ui.js';
+import { call } from './lib.js';
 
-const item = (title, text, ...actions) => el('div', { className: 'item' }, el('div', { className: 'grow' }, el('strong', { textContent: title }), el('p', { className: 'dim', textContent: text })), el('div', { className: 'bar' }, ...actions));
+export const sourceLine = (name, title, text, state, ...actions) => el('div', { className: 'line' }, icon(name), el('div', { className: 'grow' }, el('div', { className: 'bar wraps' }, el('strong', { textContent: title }), state), el('div', { className: 'dim' }, text)), actions);
 
 export function computerSources() {
-  const list = el('div', { className: 'stack' });
+  const list = el('div', { className: 'lines' });
   call('GET', 'computer').then((c) => list.replaceChildren(
-    item('Browser', c.browsers.length ? 'Opens a separate window with a profile of its own. Your normal browser is not affected.' : 'No Chrome, Edge, Brave or Chromium found.',
-      ...c.browsers.map((b) => button(b.name, () => call('POST', 'browser', { id: b.id })))),
-    item('Terminal', 'Captures Node, Python, curl.exe, Git, Java, Gradle and other tools you start there, but not Invoke-WebRequest. To use a terminal that is already open, paste the command into it.',
-      c.canOpenTerminal && button('Open terminal', () => call('POST', 'terminal'), { className: 'primary' }), button('Copy for PowerShell', () => copy(c.powershell)), button('Copy for Bash', () => copy(c.bash))),
-    item('Docker', 'Add these options right after “docker run”. The container’s tools are then captured like a terminal’s.', button('Copy options', () => copy(c.docker))),
-  )).catch(fail);
-  return el('div', {}, list, el('p', { className: 'dim small', textContent: 'A Gradle daemon started in a captured terminal keeps using NetScope. Run “gradlew --stop” when you are done.' }));
+    sourceLine('globe', 'Browser', c.browsers.length ? 'Opens a separate window with a profile of its own. Your normal browser is not affected.' : 'No Chrome, Edge, Brave or Chromium found.', undefined,
+      c.browsers.map((b) => btn(b.name, async () => { await call('POST', 'browser', { id: b.id }); toast(`${b.name} opened`); }))),
+    sourceLine('terminal', 'Terminal', 'Captures Node, Python, curl.exe, Git, Java, Gradle and other tools, but not Invoke-WebRequest. Paste the command to use a terminal that is already open.', undefined,
+      btn('Copy for PowerShell', () => copy(c.powershell, 'Command copied')), btn('Copy for Bash', () => copy(c.bash, 'Command copied')), c.canOpenTerminal && btn('Open terminal', () => call('POST', 'terminal'), { className: 'btn primary' })),
+    sourceLine('box', 'Docker', 'Add these options right after “docker run”. The container’s tools are then captured like a terminal’s.', undefined, btn('Copy options', () => copy(c.docker, 'Options copied'))),
+  )).catch((err) => list.replaceChildren(el('p', { className: 'bad', textContent: err.message })));
+  return [list, el('p', { className: 'dim small', textContent: 'A Gradle daemon started in a captured terminal keeps using NetScope. Run “gradlew --stop” when you are done.' })];
 }

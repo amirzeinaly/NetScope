@@ -65,7 +65,7 @@ const api = {
   'POST /api/connect': ({ serial, packages }) => android.connect(serial, packages),
   'POST /api/disconnect': ({ serial }) => android.disconnect(serial),
   'POST /api/clear': () => proxy.clear(),
-  'POST /api/remove': ({ id }) => proxy.remove(id),
+  'POST /api/remove': ({ ids }) => { for (const id of ids) proxy.remove(id); },
   'POST /api/pin': ({ id, pinned }) => proxy.pin(id, !!pinned),
   'POST /api/import': (har) => proxy.importHar(har),
   'POST /api/pause': ({ paused }) => proxy.setPaused(!!paused),
@@ -86,7 +86,7 @@ const api = {
   },
 };
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 const publicFiles = readdirSync(join(root, 'public'));
 // Captured bytes are always sent as an opaque download: with their own type they could run as a page of this origin.
 const downloads = {
