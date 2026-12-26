@@ -20,6 +20,7 @@ const GROUPS = {
 };
 const LABELS = Object.assign({}, ...Object.values(GROUPS));
 const DIRECTIONS = { both: 'Both directions', toServer: 'App to server', toClient: 'Server to app' };
+const SWITCH = { className: 'switch', role: 'switch' };
 const select = (options) => el('select', { className: 'field' }, options);
 const option = ([value, textContent]) => el('option', { value, textContent });
 let rules = [], onCount, view = 'Rules', state = { hits: {}, steps: {}, log: [] }, clashes = new Map();
@@ -102,7 +103,7 @@ function handleOf(r, i, count, move) {
 }
 function ruleLine(r, i, count, move) {
   const more = iconBtn('more', 'More actions', () => menu([{ label: 'Test with the selected request', icon: 'check', run: () => testRule(r) }, { label: r.action === 'scenario' ? 'Reset count and start over' : 'Reset count', icon: 'resend', run: () => call('POST', 'rules/reset', { id: r.id }).then(refreshState) }, '-', { label: 'Duplicate', icon: 'copy', run: () => save(rules.toSpliced(rules.indexOf(r) + 1, 0, { ...r, id: crypto.randomUUID() })) }, '-', { label: 'Delete', icon: 'trash', danger: true, run: () => removeRule(r) }], undefined, more));
-  return el('div', { className: `line ${r.enabled ? '' : 'off'}`, 'data-id': r.id, ondblclick: (e) => { if (!e.target.closest('button, input')) openRule(r); } }, handleOf(r, i, count, move), check(r.enabled, 'Enabled', (enabled) => patch((x) => x.id === r.id, { enabled })),
+  return el('div', { className: `line ${r.enabled ? '' : 'off'}`, 'data-id': r.id, ondblclick: (e) => { if (!e.target.closest('button, input')) openRule(r); } }, handleOf(r, i, count, move), check(r.enabled, `${r.name || LABELS[r.action]} is active`, (enabled) => patch((x) => x.id === r.id, { enabled }), { ...SWITCH, 'data-tip': r.enabled ? 'Active. Click to turn it off.' : 'Off. Click to turn it on.' }),
     el('div', { className: 'grow' }, el('div', { className: 'bar wraps' }, el('strong', { textContent: r.name || LABELS[r.action] }), r.name && el('span', { className: 'tag', textContent: LABELS[r.action] }), r.delay > 0 && el('span', { className: 'tag', textContent: `${r.delay} ms delay` }), r.responseDelay > 0 && el('span', { className: 'tag', textContent: `${r.responseDelay} ms response delay` }), r.limit > 0 && el('span', { className: 'tag', textContent: `max ${r.limit}×` }), hitTag(r), clashes.has(r.id) && el('span', { className: 'tag warn', title: 'That rule comes first and ends the request', textContent: `Hidden by “${clashes.get(r.id).name || LABELS[clashes.get(r.id).action]}”` }), el('span', { className: 'dim', textContent: describe(r) })),
       el('div', { className: 'mono dim', textContent: [r.method || (r.action.startsWith('ws') ? 'WS' : 'Any'), r.pattern, r.when && `if ${explain(r.when)}`, r.header && `[${r.header}]`, r.bodyMatch && `${r.action.startsWith('ws') ? 'message' : 'body'}: ${r.bodyMatch}`].filter(Boolean).join('  ') })),
     iconBtn('up', 'Move up', () => move(i, i - 1), { disabled: i === 0 }), iconBtn('down', 'Move down', () => move(i, i + 1), { disabled: i === count - 1 }), iconBtn('edit', 'Edit', () => openRule(r)), more);
@@ -153,6 +154,7 @@ export function openRule(r) {
   action.value = r.action ?? 'mock';
   direction.value = r.direction ?? 'both';
   const text = (value, props) => el('input', { className: 'field', value: value ?? '', placeholder: 'Optional', ...props });
+  const enabled = el('input', { type: 'checkbox', checked: r.enabled ?? true, ...SWITCH });
   const name = text(r.name), group = text(r.group), method = line(r.method ?? '', { placeholder: 'Any' }), pattern = line(r.pattern ?? '', { placeholder: '/api/v3/user' }), header = line(r.header ?? '', { placeholder: 'x-name: value' });
   group.setAttribute('list', 'groups');
   const bodyMatch = line(r.bodyMatch ?? '', { placeholder: '"side":"sell"' }), delay = line(r.delay ?? 0, { type: 'number', min: 0, max: 120000 }), status = line(r.status ?? 200, { type: 'number', min: 200, max: 599 });
@@ -179,12 +181,12 @@ export function openRule(r) {
   };
   action.onchange();
   const read = () => ({
-    id: r.id ?? newId, enabled: r.enabled ?? true, name: name.value.trim(), group: group.value.trim(), action: action.value, method: method.value.trim().toUpperCase(), pattern: pattern.value.trim(), header: header.value.trim(), bodyMatch: bodyMatch.value,
+    id: r.id ?? newId, enabled: enabled.checked, name: name.value.trim(), group: group.value.trim(), action: action.value, method: method.value.trim().toUpperCase(), pattern: pattern.value.trim(), header: header.value.trim(), bodyMatch: bodyMatch.value,
     file: file.value.trim(), delay: Number(delay.value), status: Number(status.value), headers: textToHeaders(headers.value), body: body.value, target: target.value.trim(), setHeaders: textToHeaders(setHeaders.value),
     removeHeaders: removeHeaders.value.split(',').map((h) => h.trim()).filter(Boolean), direction: direction.value, find: find.value, replace: replace.value,
     when: when.value(), edits: action.value.startsWith('transform') ? edits.value() : [], scenario: action.value === 'scenario' ? scenario.value() : undefined, limit: Number(limit.value), responseDelay: Number(responseDelay.value), description: description.value.trim(),
   }), newId = crypto.randomUUID(), preview = previewer(read);
-  openDialog(r.id ? 'Edit rule' : 'New rule', [field('Action', action), el('div', { className: 'two' }, field('Name', name), field('Group', group)),
+  openDialog(r.id ? 'Edit rule' : 'New rule', [el('label', { className: 'check' }, enabled, 'Active'), field('Action', action), el('div', { className: 'two' }, field('Name', name), field('Group', group)),
     el('datalist', { id: 'groups' }, [...new Set(rules.map((x) => x.group).filter(Boolean))].map((value) => el('option', { value }))), field('URL contains (or /regex/)', pattern),
     el('div', { className: 'two' }, methodField, field('Request header', header)), field(bodyLabel, bodyMatch), Object.values(parts), el('div', { className: 'two' }, field('Delay before the request (ms)', delay), field('Delay before the response (ms)', responseDelay)), field('More conditions', el('div', {}, when.node)), el('div', { className: 'two' }, field('Run at most (0 for no limit)', limit), field('Description', description)), preview.node], 'Save', async () => {
     const rule = read();

@@ -8,7 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { adb, findAdb, setAdb } from './android.js';
 
-const exec = promisify(execFile), PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]), MAX_LINES = 20_000, FLUSH = 250, RECORD_LIMIT = 180;
+const exec = promisify(execFile), PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]), MAX_LINES = 20_000, FLUSH = 250, RECORD_LIMIT = 180, STREAM_SIDE = 1280, STREAM_MIN = 1500;
 const LEVELS = { V: 'Verbose', D: 'Debug', I: 'Info', W: 'Warn', E: 'Error', F: 'Assert', A: 'Assert' };
 // The device's own shell reads the command again, so every value is quoted for it.
 export const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
@@ -25,7 +25,7 @@ export function parseProps(out) { return Object.fromEntries([...out.matchAll(/^\
 export function parseVersions(out) { const found = {}; let current; for (const l of out.split('\n')) { const p = /^\s*Package \[([\w.]+)\]/.exec(l); if (p) { current = found[p[1]] ??= {}; continue; } if (!current) continue; const code = /versionCode=(\d+)/.exec(l), name = /versionName=(\S+)/.exec(l); if (code) current.code ??= code[1]; if (name) current.name ??= name[1]; } return found; }
 
 export function createDevice({ onEvent = () => {}, addEvents = async () => [], temp }) {
-  const logs = new Map(), recordings = new Map(), offsets = new Map(), sh = (serial, command) => adb(['-s', checkSerial(serial), 'shell', command]);
+  const streams = new Set(), logs = new Map(), recordings = new Map(), offsets = new Map(), sh = (serial, command) => adb(['-s', checkSerial(serial), 'shell', command]);
   // How far the device's clock is from this computer's, measured halfway through a round trip.
   async function clock(serial) { const before = Date.now(), out = await sh(serial, 'date +%s%3N'), after = Date.now(), at = Number(out.trim()); const offset = Number.isFinite(at) && at > 1e12 ? Math.round((before + after) / 2 - at) : 0; offsets.set(serial, offset); return offset; }
   const picture = async (serial) => { const { stdout } = await exec(findAdb(), ['-s', checkSerial(serial), 'exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15_000, windowsHide: true }), at = stdout.indexOf(PNG); if (at < 0) throw new Error('The device did not send a picture. Its screen may be protected or off.'); return stdout.subarray(at); };
@@ -60,6 +60,34 @@ export function createDevice({ onEvent = () => {}, addEvents = async () => [], t
       return [...list.matchAll(/^package:(\S+?) uid:(\d+)/gm)].map(([, id, uid]) => ({ id, uid, version: found[id]?.name, code: found[id]?.code })).sort((a, b) => a.id < b.id ? -1 : 1);
     },
     frame: picture,
+    // The screen as H.264, for as long as `res` stays open. Android ends a recording after 3 minutes, so another one follows.
+    async stream(serial, res, headers) {
+      const size = await sh(serial, 'wm size'), [w, h] = (/Override size: (\d+)x(\d+)/.exec(size) ?? /(\d+)x(\d+)/.exec(size) ?? [0, 1080, 1920]).slice(1).map(Number), scale = Math.min(1, STREAM_SIDE / Math.max(w, h)), even = (n) => Math.round(n * scale / 8) * 8;
+      let child, pid, stopped = false, sent = false;
+      // adb leaves the recorder running on a still screen, so it is ended by its own number and not by name: a recording may run too.
+      const stop = () => { stopped = true; streams.delete(stop); child?.kill(); if (pid) sh(serial, `kill -2 ${pid}`).catch(() => {}); };
+      streams.add(stop);
+      res.on('close', stop);
+      while (!stopped) {
+        const began = Date.now();
+        child = spawn(findAdb(), ['-s', serial, 'exec-out', `echo $$; exec screenrecord --output-format=h264 --size ${even(w)}x${even(h)} --bit-rate 6000000 --time-limit ${RECORD_LIMIT} -`], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+        const ended = new Promise((r) => { child.once('close', r); child.once('error', r); });
+        let first = Buffer.alloc(0);
+        const start = (chunk) => {
+          first = Buffer.concat([first, chunk]);
+          const at = first.indexOf('\n');
+          if (at < 0) return;
+          pid = Number(first.subarray(0, at)) || undefined;
+          child.stdout.off('data', start);
+          const video = first.subarray(at + 1), go = (bytes) => { if (!sent) { sent = true; res.writeHead(200, { ...headers, 'content-type': 'application/octet-stream' }); } res.write(bytes); child.stdout.pipe(res, { end: false }); };
+          if (video.length) go(video); else child.stdout.once('data', go);
+        };
+        child.stdout.on('data', start);
+        await ended;
+        pid = undefined;
+        if (!stopped && Date.now() - began < STREAM_MIN) { stop(); if (sent) res.end(); else throw new Error('This device cannot stream its screen. Choose pictures instead.'); }
+      }
+    },
     async screenshot(serial) { const at = Date.now(), file = await picture(serial), [id] = await addEvents([{ at: Math.round((at + Date.now()) / 2), kind: 'screenshot', data: { name: `screenshot-${serial.replace(/[^\w-]/g, '_')}-${at}.png`, serial }, file }]); return { id, at }; },
     async startRecording(serial) {
       if (recordings.has(serial)) throw new Error('This device is already being recorded');
@@ -98,7 +126,7 @@ export function createDevice({ onEvent = () => {}, addEvents = async () => [], t
     startLog, stopLog, clock,
     lines: (serial, { from = 0, to = Infinity, after = 0, limit = 5000 } = {}) => (logs.get(serial)?.lines ?? []).filter((l) => l.at >= from && l.at <= to && l.n > after).slice(-limit),
     status: () => ({ logs: [...logs.keys()], recordings: [...recordings.keys()], offsets: Object.fromEntries(offsets) }),
-    close() { for (const s of logs.keys()) stopLog(s); for (const [serial, r] of recordings) { r.stopping = true; r.child.kill(); adb(['-s', serial, 'shell', `pkill -2 screenrecord; rm -f ${r.file}`]).catch(() => {}); } },
+    close() { for (const stop of streams) stop(); for (const s of logs.keys()) stopLog(s); for (const [serial, r] of recordings) { r.stopping = true; r.child.kill(); adb(['-s', serial, 'shell', `pkill -2 screenrecord; rm -f ${r.file}`]).catch(() => {}); } },
   };
   return device;
 }

@@ -220,6 +220,7 @@ const ui = http.createServer(async (req, res) => {
     if (!row?.file || !type) return res.writeHead(404).end();
     return res.writeHead(200, { ...headers, 'content-type': type }).end(Buffer.from(row.file));
   }
+  if (req.method === 'GET' && pathname === '/api/device/stream') return device.stream(searchParams.get('serial'), res, headers).catch((e) => { if (!res.headersSent) res.writeHead(502, { ...headers, 'content-type': 'text/plain' }).end(e.message.slice(0, 300)); else res.end(); });
   if (req.method === 'GET' && pathname === '/api/device/frame') {
     const frame = await device.frame(searchParams.get('serial')).catch((e) => e);
     return frame instanceof Error ? res.writeHead(502, { ...headers, 'content-type': 'text/plain' }).end(frame.message.slice(0, 300)) : res.writeHead(200, { ...headers, 'content-type': 'image/png' }).end(frame);

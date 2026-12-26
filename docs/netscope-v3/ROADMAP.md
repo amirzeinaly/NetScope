@@ -11,4 +11,6 @@
 
 ## Next, in this order
 
-1. Smoother live screen, with scrcpy where it is installed.
+1. Live server-sent events, and the history of a WebSocket that reconnects.
+2. Sending a bug report to GitHub, GitLab, Jira or Linear.
+3. HAR export without sensitive data.

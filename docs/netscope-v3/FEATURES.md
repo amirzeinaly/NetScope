@@ -9,7 +9,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 4 | Insights, endpoints, session comparison | Tested | |
 | 5 | Device Center: facts, apps, screenshot, recording | Tested | On one emulator |
 | 5 | APK install, clear data, deep links, Wi-Fi pairing, own adb path | Implemented | Not Tested on a device |
-| 6 | Live device screen: docked, floating, full screen | In Progress | Pictures through `screencap`, about 2 to 6 a second. No scrcpy, no quality setting |
+| 6 | Live device screen as video or pictures: docked, floating, full screen | Tested | Watching only, it does not send touches. No quality setting |
 | 7 | Logcat and related logs | Tested | |
 | 8 | Network simulation | Tested | Works on whole requests and answers. Real packet loss is Blocked: a proxy cannot do it |
 | 9 | Rule builder: nested conditions, JSON edits, limit, log, conflicts, test | Tested | The preview does not cover WebSocket rules |

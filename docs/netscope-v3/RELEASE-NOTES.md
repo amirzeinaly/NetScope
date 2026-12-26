@@ -1,3 +1,9 @@
+# NetScope 1.11.1
+
+- New: the live screen of a device is a smooth video. Nothing has to be installed for it. Where it does not work, pictures take over, and they can still be chosen.
+- Every rule has a switch that turns it on or off, in the list and in the editor.
+- Fixed: the tree in API Explorer was drawn over itself since 1.9.0.
+
 # NetScope 1.10.0
 
 - New: a bug report can be saved as one ZIP with the report as Markdown, HTML and JSON, the requests as HAR, the logs and the screenshot. The HAR follows the same choices as the report and hides sensitive data too.

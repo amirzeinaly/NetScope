@@ -1,6 +1,8 @@
-# Test report, 1.10.0
+# Test report, 1.11.1
 
-`npm test`: 110 tests, 110 passed.
+`npm test`: 111 tests, 111 passed.
+
+New in 1.11.0, on `emulator-5554` in the page: the screen came as video with 18 to 29 pictures a second while swiping. It went on while a recording ran and after that ended, and after pause, play and a change to pictures. Nothing was left running on the device after closing it. Rules were switched on and off. Not Tested: a real phone, a turned screen, the three-minute limit reached by itself.
 
 New in 1.10.0: a template was saved, used, deleted and brought back in the page. The ZIP was opened with Python and with Windows, and the HAR in it held none of the test secrets. Not Tested: a ZIP with a screenshot or logs from a device.
 

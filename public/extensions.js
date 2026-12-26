@@ -3,7 +3,7 @@ import { docs } from './docs-state.js';
 import { formatJson } from './json.js';
 
 export const POINTS = ['formatter', 'exporter', 'codeGenerator', 'analysis', 'contextAction', 'decoder'], PERMISSIONS = ['request.headers', 'request.body', 'response.headers', 'response.body', 'sensitive'];
-export const APP = [1, 10, 0];
+export const APP = [1, 11, 1];
 const ID = /^[a-z\d][a-z\d.-]{2,60}$/, HELPERS = ['json', 'upper', 'lower', 'url', 'base64', 'csv', 'kebab'];
 const newer = (v) => { const p = String(v).split('.').map(Number); for (let i = 0; i < 3; i++) if ((p[i] ?? 0) !== APP[i]) return (p[i] ?? 0) > APP[i]; return false; };
 

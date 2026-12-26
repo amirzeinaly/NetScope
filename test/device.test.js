@@ -16,3 +16,18 @@ test('nothing from outside reaches the device shell unchecked', () => {
   assert.equal(checkLink("app://a?x='$(id)'"), "app://a?x='$(id)'");
   assert.equal(quote("a'$(id)"), "'a'\\''$(id)'");
 });
+
+test('cuts a video stream into pictures, however it arrives', async () => {
+  const { Pictures } = await import('../public/h264.js');
+  const nal = (...b) => [0, 0, 0, 1, ...b], sps = [0x67, 0x42, 0xc0, 0x29, 9], pps = [0x68, 1, 2], key = [0x65, 0x88, 5, 0, 0, 3, 1], a = [0x41, 0x9a, 7], b1 = [0x41, 0x9a, 8], b2 = [0x41, 0x22, 9];
+  const stream = Uint8Array.from([...nal(...sps), ...nal(...pps), ...nal(...key), ...nal(...a), 0, 0, 1, ...b1, 0, 0, 1, ...b2]);
+  const wanted = [[true, [...nal(...sps), ...nal(...pps), ...nal(...key)]], [false, nal(...a)], [false, [...nal(...b1), ...nal(...b2)]]];
+  for (const size of [1, 2, 3, 5, 7, 100]) {
+    const p = new Pictures(), out = [];
+    for (let i = 0; i < stream.length; i += size) out.push(...p.push(stream.slice(i, i + size)));
+    assert.equal(out.length, 2, `chunks of ${size}`);
+    out.push(...p.flush());
+    assert.deepEqual([p.codec, out.map((x) => [x.key, [...x.data]])], ['avc1.42c029', wanted], `chunks of ${size}`);
+    assert.deepEqual(p.flush(), []);
+  }
+});
