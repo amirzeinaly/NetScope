@@ -170,7 +170,8 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
   }
 
   // Without `chosen` the whole device is captured, with it only those apps. On a rooted device the firewall also
-  // catches apps that ignore the proxy. Without root that is not possible, and chosen apps need the helper app.
+  // catches apps that ignore the proxy. Without root the helper app does that, for chosen apps only: a whole device's
+  // traffic is too much to put through it.
   async function connect(serial, chosen = []) {
     const device = (await this.devices()).find((d) => d.serial === serial && d.status === 'device');
     if (!device) throw new Error('Device not found');
@@ -191,7 +192,8 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
     ];
     const names = serial.startsWith('emulator-') ? dnsPort : undefined;
     // Saved before anything changes, so that every step below can be undone.
-    save(serial, { previous, devicePorts: routes.map((r) => r.on), firewall, helper, apps: apps.map((a) => a.name) });
+    const undo = { previous, devicePorts: routes.map((r) => r.on), firewall, helper, apps: apps.map((a) => a.name) };
+    save(serial, undo);
     try {
       open.set(serial, []);
       for (const { on, to, source: from } of routes) {
@@ -199,7 +201,7 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
         open.get(serial).push(relay);
         await adb(['-s', serial, 'reverse', `tcp:${on}`, `tcp:${relay.port}`]);
       }
-      let direct = firewall;
+      let direct = firewall || helper;
       if (firewall && apps.length) await runAsRoot(serial, root, 'firewall', applyFirewall(apps.map((app, i) => ({ uid: app.uid, port: port + 1 + i })), port, names));
       // The system proxy still catches most apps, so a device whose firewall can't do this is connected without it.
       else if (firewall) {
@@ -210,6 +212,7 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
       }
       if (helper) await startHelper(serial, apps);
       else await shell(serial, `settings put global http_proxy 127.0.0.1:${port}`);
+      save(serial, { ...undo, direct });
       return { cert, helper, direct };
     } catch (e) {
       await disconnect(serial).catch(() => {});
@@ -224,7 +227,7 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
       return out.split('\n').slice(1).map((l) => l.trim()).filter(Boolean).map((line) => {
         const [serial, status] = line.split(/\s+/);
         const connected = serial in state;
-        return { serial, status, model: /model:(\S+)/.exec(line)?.[1] ?? serial, connected, cert: certs.get(serial), apps: connected ? readState(state[serial]).apps ?? [] : [] };
+        return { serial, status, model: /model:(\S+)/.exec(line)?.[1] ?? serial, connected, cert: certs.get(serial), apps: connected ? readState(state[serial]).apps ?? [] : [], direct: connected ? readState(state[serial]).direct : undefined };
       });
     },
     async packages(serial) {

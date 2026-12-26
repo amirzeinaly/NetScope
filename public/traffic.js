@@ -11,6 +11,7 @@ import { openGenerator } from './generate.js';
 import { openEndpoint } from './explorer.js';
 import { contextActions, exporters, fill, runExporter, visibleTo } from './extensions.js';
 import { showTab } from './shell.js';
+import { deviceList } from './devices.js';
 import { openReport } from './report.js';
 import { openReplay } from './replay.js';
 import { relatedLogs } from './logcat.js';
@@ -196,6 +197,7 @@ function drawEmpty(count) {
   if (count) return;
   const total = entries.size - hidden.size, primary = { className: 'btn primary' }, say = (name, title, body, action) => none.replaceChildren(...[icon(name), el('strong', { textContent: title }), body && el('p', { textContent: body }), action].filter(Boolean));
   if (!connected) say('clock', 'Connecting to NetScope…');
+  else if (prefs.quick === 'ws' && deviceList().some((d) => d.direct === false)) say('alert', 'Some sockets are not captured', 'Apps that ignore the system proxy pass NetScope by on the connected device. Choose your app under Devices to catch its sockets.', btn('Open Devices', () => showSources(), primary));
   else if (total) say('search', 'No matching requests', `${number(total)} ${total === 1 ? 'request is' : 'requests are'} hidden by the search, filters or selected time.`, btn('Clear all filters', clearFilters));
   else if (recording) say('activity', 'Waiting for traffic', 'Open a browser or terminal from Sources, or connect a device.', btn('Choose a source', () => showSources(), primary));
   else say('pause', 'Recording is paused', 'New requests are not kept until you resume.', btn('Resume recording', toggleRecording, primary));

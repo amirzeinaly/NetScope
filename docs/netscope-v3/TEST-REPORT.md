@@ -1,6 +1,12 @@
-# Test report, 1.7.0
+# Test report, 1.8.0
 
 `npm test`: 107 tests, 107 passed.
+
+New in 1.8.0, the helper's relay on `emulator-5554`, without the firewall and with the user ID of `cash.bit24.stage`:
+
+- 30 MB both ways, a slow reader and 60 connections at once came back with the same checksum. A closed port was refused, UDP was answered, HTTP/3 was refused at once and names were found.
+- A Ktor CIO WebSocket to a public echo server was captured with the VPN and missing without it.
+- `connect` was run with root switched off in the code, from the consent on. Not Tested: WSA, a real phone without root, and the app itself.
 
 New in 1.7.0: three local sockets, one with about 8 messages a second, were watched in the page. State, running time, counters and the last message followed, and a row could be clicked while they ran.
 

@@ -1,3 +1,8 @@
+# NetScope 1.8.0
+
+- New: sockets and other direct connections are captured without root. Choose your app under Devices and allow the VPN the device asks about.
+- When a device is connected in a way that hides sockets, Devices and the Sockets filter say so and what to do, for as long as it is true.
+
 # NetScope 1.7.0
 
 - Open WebSockets are shown as live: a pulsing dot with “Live”, the running time, a counter that lights up with every message, and the last message next to the path where there is room. Closed ones say “Closed” instead of 101.
