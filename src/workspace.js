@@ -11,14 +11,15 @@ import { activeEnvironment, checkEnvironments, hostAllowed, layers, namesIn, res
 import { checkRules } from './rules.js';
 import { checkMcp } from './mcp.js';
 import { createSecrets } from './secrets.js';
-import { checkSimulation } from './simulate.js';
+import { activeProfile, checkSimulation } from './simulate.js';
 import { createStore } from './store.js';
 
-const FIRST = 'default', DAY = 86_400_000, GB = 1024 ** 3, CHECK_MS = 60_000;
+const FIRST = 'default', DAY = 86_400_000, GB = 1024 ** 3, CHECK_MS = 60_000, MAX_USED = 100;
 const readJson = (file, fallback) => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback;
 const writeJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (at) => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fileName = (name) => name.replace(/[^\p{L}\p{N} _-]/gu, '-');
 const text = (v, what, max = 200) => { const s = String(v ?? '').trim(); if (!s) throw new Error(`Enter ${what}`); return s.slice(0, max); };
 
 // Notes, tags and settings of a workspace. Each is checked before it is stored, and only known ones are accepted.
@@ -35,10 +36,19 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
   const dirOf = (id) => id === FIRST ? dataDir : join(dataDir, 'workspaces', id), dbOf = (id) => join(dirOf(id), 'traffic.db'), rulesFile = () => join(dirOf(registry.active), 'rules.json');
   const saveRegistry = () => writeJson(registryFile, registry);
   const secrets = createSecrets();
-  let store, docs = {}, session, recovered = [], rules = [], full = false;
+  let store, docs = {}, session, live = false, recovered = [], rules = [], full = false;
   const problem = (e) => broadcast({ type: 'notice', text: `Saving to disk failed: ${e.message}`, bad: true });
 
-  async function begin(name = `Session ${stamp(Date.now())}`, meta = {}) { session = await store.call('createSession', { name, meta }); await store.use(session.id); return session; }
+  async function begin(name = `Session ${stamp(Date.now())}`, meta = {}) { session = await store.call('createSession', { name, meta }); live = true; await store.use(session.id); await remember(); return session; }
+  // What was switched on while the session recorded. Only added to, because a rule that is off now may have changed earlier traffic.
+  async function remember() {
+    if (!session || !live) return;
+    const env = activeEnvironment(docs.environments)?.name, network = activeProfile(docs.simulation)?.name, was = session.meta, add = (list = [], more) => [...new Set([...list, ...more.filter(Boolean)])].slice(0, MAX_USED);
+    const meta = { ...was, environments: add(was.environments, [env]), networks: add(was.networks, [network]), rules: add(was.rules, rules.filter((r) => r.enabled).map((r) => r.name || `${r.action} ${r.pattern}`.trim())) };
+    if (JSON.stringify(meta) === JSON.stringify(was)) return;
+    const saved = await store.call('updateSession', { id: session.id, meta });
+    if (session?.id === saved?.id) session = saved;
+  }
   // A session nobody used is not worth keeping.
   async function finish() {
     if (!session) return;
@@ -95,6 +105,7 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
     proxy.load([]);
     await finish();
     session = found;
+    live = false;
     await store.use(id);
     // Otherwise the running device would quietly add today's traffic to an old recording.
     proxy.setPaused(true);
@@ -135,13 +146,16 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
     get rules() { return rules; },
     get dir() { return dirOf(registry.active); },
     get active() { return workspace(registry.active); },
-    setRules(input) { rules = checkRules(input); proxy.setRules(rules); writeJson(rulesFile(), rules); return rules; },
+    setRules(input) { rules = checkRules(input); proxy.setRules(rules); writeJson(rulesFile(), rules); remember().catch(problem); return rules; },
+    // An old session that records again is live from then on.
+    async setPaused(paused) { proxy.setPaused(paused); if (!paused) { live = true; await remember(); } },
     async setDoc(key, value) {
       if (!Object.hasOwn(DOCS, key)) throw new Error('Unknown setting');
       const checked = value === null ? undefined : DOCS[key](value);
       await store.call('setDoc', { key, value: checked });
       if (checked === undefined) delete docs[key]; else docs[key] = checked;
       if (key === 'simulation') proxy.setSimulation(checked);
+      if (key === 'simulation' || key === 'environments') await remember();
       if (key === 'duplicates') { proxy.setDuplicates(checked); broadcast({ type: 'reload' }); }
       broadcast({ type: 'doc', key, value: checked });
       return checked ?? {};
@@ -155,8 +169,9 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
       return s;
     },
     async duplicateSession({ id }) { await store.flush(); const s = await store.call('session', id); return store.call('duplicateSession', { id, name: `${s.name} copy` }); },
+    sessionSources: (id) => store.flush().then(() => store.call('sourcesOf', id)),
     async deleteSession({ id }) { if (id === session?.id) { await newSession(); } await store.call('deleteSession', id); await guard(); },
-    async exportSession(id, redacted) { await store.flush(); const s = await store.call('session', id); if (!s) throw new Error('This session no longer exists'); const path = temp('session.netscope'); await store.call('exportSession', { id, path, redaction: redacted ? redaction() : undefined }); return { path, name: `${s.name.replace(/[^\p{L}\p{N} _-]/gu, '-')}.netscope` }; },
+    async exportSession(id, redacted) { await store.flush(); const s = await store.call('session', id); if (!s) throw new Error('This session no longer exists'); const path = temp('session.netscope'); await store.call('exportSession', { id, path, redaction: redacted ? redaction() : undefined }); return { path, name: `${fileName(s.name)}.netscope` }; },
     async importSession(path) { try { return await store.call('importSession', { path }); } finally { await unlink(path).catch(() => {}); } },
     async usage() { return { ...await store.call('usage'), ...registry.storage, full }; },
     async setStorage({ saving, maxGb, keepDays }) {
@@ -182,6 +197,31 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
       registry.list.push(w);
       saveRegistry();
       return w;
+    },
+    // Values of secret variables stay here, and so does the access that agents have through MCP.
+    async exportWorkspace({ sessions, redacted }) {
+      await store.flush();
+      const { name } = workspace(registry.active), { mcp: _, ...shared } = docs, path = temp('workspace.netscope-workspace');
+      await store.call('exportWorkspaceFile', { path, name, docs: shared, rules, sessions, redaction: redacted ? redaction() : undefined });
+      return { path, name: `${fileName(name)}.netscope-workspace` };
+    },
+    // What could change traffic starts switched off, as imported rules do.
+    async importWorkspace(path) {
+      const id = randomUUID();
+      try {
+        const found = await store.call('readWorkspaceFile', { path }), checked = {};
+        for (const [key, value] of Object.entries(found.docs)) if (Object.hasOwn(DOCS, key) && key !== 'mcp') checked[key] = DOCS[key](value);
+        if (checked.simulation) checked.simulation.active = '';
+        if (Array.isArray(checked.extensions?.list)) checked.extensions.list = checked.extensions.list.map((x) => ({ ...x, enabled: false }));
+        const off = checkRules(found.rules ?? []).map((r) => ({ ...r, enabled: false })), name = text(found.name, 'a name', 80), w = { id, name: registry.list.some((x) => x.name === name) ? `${name} (imported)` : name };
+        mkdirSync(dirOf(id), { recursive: true, mode: 0o700 });
+        await store.call('importWorkspaceFile', { path, to: dbOf(id), docs: checked });
+        writeJson(join(dirOf(id), 'rules.json'), off);
+        registry.list.push(w);
+        saveRegistry();
+        broadcast({ type: 'workspaces', ...state().workspace });
+        return w;
+      } catch (e) { rmSync(dirOf(id), { recursive: true, force: true }); throw e; } finally { await unlink(path).catch(() => {}); }
     },
     updateWorkspace({ id, name, archived }) { const w = workspace(id); if (archived && id === registry.active) throw new Error('Switch to another workspace first'); if (name !== undefined) w.name = text(name, 'a name', 80); if (archived !== undefined) w.archived = !!archived; saveRegistry(); broadcast({ type: 'workspaces', ...state().workspace }); return w; },
     deleteWorkspace({ id }) {

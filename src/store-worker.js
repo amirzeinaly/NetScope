@@ -7,7 +7,8 @@ import { isUtf8 } from 'node:buffer';
 import { parentPort } from 'node:worker_threads';
 import { createRedactor } from '../public/redact.js';
 
-const VERSION = 1, APP_ID = 0x4e657453, SEARCH_ROWS = 200;
+const VERSION = 1, APP_ID = 0x4e657453, WORKSPACE_ID = 0x4e657457, SEARCH_ROWS = 200;
+const NAME = '$name', RULES = '$rules', AS_IS = [NAME, 'redaction', 'protobuf'], UUID = /^[0-9a-f-]{36}$/;
 // One entry per version. A database from an older NetScope gets the missing ones, in order.
 const MIGRATIONS = [`
   create table session(id text primary key, name text not null, description text not null default '', started integer not null, ended integer, tags text not null default '[]', notes text not null default '', favorite integer not null default 0, archived integer not null default 0, meta text not null default '{}');
@@ -37,6 +38,46 @@ function connect(path) {
 const sessionOf = (row) => row && { ...row, tags: JSON.parse(row.tags), meta: JSON.parse(row.meta), favorite: !!row.favorite, archived: !!row.archived };
 const LIST = `select s.*, count(e.id) requests, sum(json_extract(e.summary, '$.status') is not null) responses, sum(json_extract(e.summary, '$.error') is not null or json_extract(e.summary, '$.status') >= 400) errors, max(e.started) last from session s left join entry e on e.session = s.id`;
 const FIELDS = ['name', 'description', 'notes', 'favorite', 'archived', 'ended', 'tags', 'meta'];
+
+/* Files to share. `kind` tells a session from a workspace. */
+const redactorOf = (r) => r && createRedactor(r.settings, r.secrets);
+function writeFile(path, kind, fill) {
+  rmSync(path, { force: true });
+  const out = connect(path);
+  try { out.exec('begin'); fill(out); out.exec(`commit; pragma application_id = ${kind}; pragma wal_checkpoint(truncate); pragma journal_mode = delete`); } finally { out.close(); }
+}
+function readFile(path, kind, what, read) {
+  const wrong = new Error(`This is not a NetScope ${what} file`);
+  let from;
+  try {
+    from = new DatabaseSync(path, { readOnly: true });
+    from.exec('pragma trusted_schema = off');
+    if (from.prepare('pragma application_id').get().application_id !== kind) throw wrong;
+    if (from.prepare('pragma user_version').get().user_version > VERSION) throw new Error('This file was written by a newer NetScope');
+    return read(from);
+  } catch (e) { throw /not a database/.test(e.message) ? wrong : e; } finally { from?.close(); }
+}
+function copyOut(out, id, r) {
+  const s = one('select * from session where id = ?', id), text = (v) => r ? r.text(v) : v;
+  out.prepare('insert into session values(?,?,?,?,?,?,?,?,?,?)').run(s.id, s.name, text(s.description), s.started, s.ended ?? Date.now(), s.tags, text(s.notes), s.favorite, s.archived, text(s.meta));
+  const putE = out.prepare('insert into entry values(?,?,?,?,?,?)'), putB = out.prepare('insert into body values(?,?,?,?)'), putV = out.prepare('insert into event(session, at, kind, data, file) values(?,?,?,?,?)');
+  for (const e of db.prepare('select * from entry where session = ?').iterate(id)) {
+    if (!r) { putE.run(e.session, e.id, e.n, e.started, e.summary, e.detail); continue; }
+    const summary = JSON.parse(e.summary);
+    putE.run(e.session, e.id, e.n, e.started, JSON.stringify({ ...summary, url: r.url(summary.url) }), JSON.stringify(r.entry({ url: '', ...JSON.parse(e.detail) })));
+  }
+  for (const b of db.prepare('select * from body where session = ?').iterate(id)) { const data = Buffer.from(b.data); putB.run(b.session, b.entry, b.part, r && isUtf8(data) ? Buffer.from(r.text(data.toString())) : data); }
+  // Pictures cannot be redacted, so a redacted file has none.
+  for (const v of db.prepare('select * from event where session = ?').iterate(id)) if (!r || !v.file) putV.run(v.session, v.at, v.kind, text(v.data), v.file);
+}
+function copyIn(from, to, s, id) {
+  for (const v of [s.tags, s.meta]) JSON.parse(v);
+  to.prepare('insert into session values(?,?,?,?,?,?,?,?,?,?)').run(id, s.name, s.description, s.started, s.ended ?? s.started, s.tags, s.notes, s.favorite, s.archived, s.meta);
+  const e = to.prepare('insert into entry values(?,?,?,?,?,?)'), b = to.prepare('insert into body values(?,?,?,?)'), v = to.prepare('insert into event(session, at, kind, data, file) values(?,?,?,?,?)');
+  for (const r of from.prepare('select * from entry where session = ?').iterate(s.id)) { JSON.parse(r.summary); JSON.parse(r.detail); e.run(id, r.id, r.n, r.started, r.summary, r.detail); }
+  for (const r of from.prepare('select * from body where session = ?').iterate(s.id)) b.run(id, r.entry, r.part, r.data);
+  for (const r of from.prepare('select * from event where session = ?').iterate(s.id)) { JSON.parse(r.data); v.run(id, r.at, r.kind, r.data, r.file); }
+}
 
 const ops = {
   open(path) { const next = connect(path); db?.close(); file = path; db = next; return { recovered: all('select id from session where ended is null').map((r) => r.id) }; },
@@ -120,43 +161,40 @@ const ops = {
     return gone;
   },
   // A session file is a small database of its own, so its size does not matter.
-  exportSession({ id, path, redaction }) {
-    rmSync(path, { force: true });
-    const out = connect(path), r = redaction && createRedactor(redaction.settings, redaction.secrets);
-    try {
-      out.exec('begin');
-      const s = one('select * from session where id = ?', id);
-      out.prepare('insert into session values(?,?,?,?,?,?,?,?,?,?)').run(s.id, s.name, s.description, s.started, s.ended ?? Date.now(), s.tags, s.notes, s.favorite, s.archived, s.meta);
-      const putE = out.prepare('insert into entry values(?,?,?,?,?,?)'), putB = out.prepare('insert into body values(?,?,?,?)'), putV = out.prepare('insert into event(session, at, kind, data, file) values(?,?,?,?,?)');
-      for (const e of db.prepare('select * from entry where session = ?').iterate(id)) {
-        if (!r) { putE.run(e.session, e.id, e.n, e.started, e.summary, e.detail); continue; }
-        const summary = JSON.parse(e.summary);
-        putE.run(e.session, e.id, e.n, e.started, JSON.stringify({ ...summary, url: r.url(summary.url) }), JSON.stringify(r.entry({ url: '', ...JSON.parse(e.detail) })));
-      }
-      for (const b of db.prepare('select * from body where session = ?').iterate(id)) { const data = Buffer.from(b.data); putB.run(b.session, b.entry, b.part, r && isUtf8(data) ? Buffer.from(r.text(data.toString())) : data); }
-      // Pictures cannot be redacted, so a redacted file has none.
-      for (const v of db.prepare('select * from event where session = ?').iterate(id)) if (!r || !v.file) putV.run(v.session, v.at, v.kind, r ? r.text(v.data) : v.data, v.file);
-      out.exec('commit; pragma wal_checkpoint(truncate); pragma journal_mode = delete');
-    } finally { out.close(); }
-  },
+  exportSession({ id, path, redaction }) { writeFile(path, APP_ID, (out) => copyOut(out, id, redactorOf(redaction))); },
   importSession({ path }) {
-    const from = new DatabaseSync(path, { readOnly: true }), id = randomUUID();
-    try {
-      from.exec('pragma trusted_schema = off');
-      if (from.prepare('pragma application_id').get().application_id !== APP_ID) throw new Error('This is not a NetScope session file');
-      if (from.prepare('pragma user_version').get().user_version > VERSION) throw new Error('This file was written by a newer NetScope');
+    const id = randomUUID();
+    readFile(path, APP_ID, 'session', (from) => {
       const s = from.prepare('select * from session').get();
       if (!s) throw new Error('The file has no session');
-      transaction(() => {
-        run('insert into session values(?,?,?,?,?,?,?,?,?,?)', id, s.name, s.description, s.started, s.ended ?? s.started, s.tags, s.notes, 0, 0, s.meta);
-        const e = db.prepare('insert into entry values(?,?,?,?,?,?)'), b = db.prepare('insert into body values(?,?,?,?)'), v = db.prepare('insert into event(session, at, kind, data, file) values(?,?,?,?,?)');
-        for (const r of from.prepare('select * from entry where session = ?').iterate(s.id)) { JSON.parse(r.summary); JSON.parse(r.detail); e.run(id, r.id, r.n, r.started, r.summary, r.detail); }
-        for (const r of from.prepare('select * from body where session = ?').iterate(s.id)) b.run(id, r.entry, r.part, r.data);
-        for (const r of from.prepare('select * from event where session = ?').iterate(s.id)) v.run(id, r.at, r.kind, r.data, r.file);
-      });
-    } catch (e) { throw /not a database/.test(e.message) ? new Error('This is not a NetScope session file') : e; } finally { from.close(); }
+      transaction(() => copyIn(from, db, { ...s, favorite: 0, archived: 0 }, id));
+    });
     return ops.session(id);
   },
+  // A rule may hold a whole JSON body as text, so texts are cleaned on their own first. Rules and the name are kept as documents of the file. Its other documents are the ones the workspace has.
+  exportWorkspaceFile({ path, name, docs, rules, sessions, redaction }) {
+    const r = redactorOf(redaction), clean = (key, value) => r && !AS_IS.includes(key) ? r.text(JSON.stringify(value, (_, v) => typeof v === 'string' && /^\s*[[{]/.test(v) ? r.text(v) : v)) : JSON.stringify(value);
+    writeFile(path, WORKSPACE_ID, (out) => {
+      const put = out.prepare('insert into doc values(?,?)');
+      for (const [key, value] of Object.entries({ ...docs, [NAME]: name, [RULES]: rules })) put.run(key, clean(key, value));
+      if (sessions) for (const s of all('select id from session order by started')) copyOut(out, s.id, r);
+    });
+  },
+  readWorkspaceFile({ path }) {
+    return readFile(path, WORKSPACE_ID, 'workspace', (from) => {
+      const { [NAME]: name, [RULES]: rules, ...docs } = Object.fromEntries(from.prepare('select key, value from doc').all().map((r) => [r.key, JSON.parse(r.value)]));
+      return { name, rules, docs };
+    });
+  },
+  // Rows are copied into a new database, because the file itself could bring its own triggers and views.
+  importWorkspaceFile({ path, to, docs }) {
+    readFile(path, WORKSPACE_ID, 'workspace', (from) => writeFile(to, APP_ID, (out) => {
+      const put = out.prepare('insert into doc values(?,?)');
+      for (const [key, value] of Object.entries(docs)) put.run(key, JSON.stringify(value));
+      for (const s of from.prepare('select * from session').all()) copyIn(from, out, s, UUID.test(s.id) ? s.id : randomUUID());
+    }));
+  },
+  sourcesOf: (id) => all("select json_extract(summary, '$.source.device') device, json_extract(summary, '$.source.app') app, count(*) requests from entry where session = ? group by 1, 2 order by 3 desc limit 50", id),
   exportWorkspace(path) { rmSync(path, { force: true }); db.prepare('vacuum into ?').run(path); },
 };
 // Lets a long search stop as soon as a newer one is asked for.

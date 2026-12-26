@@ -1,3 +1,9 @@
+# NetScope 1.5.0
+
+- New: a workspace can be exported to one `.netscope-workspace` file and imported on another computer, with or without its sessions. Sensitive data is hidden unless you turn that off. Secret values and MCP access never leave.
+- Imported rules, network simulation and extensions start switched off.
+- New: Sessions, Details shows the devices and apps of a session and the environments, rules and network simulation that were on while it recorded.
+
 # NetScope 1.4.0
 
 - Fixed: WebSockets and other connections of apps that ignore the system proxy (Ktor CIO, Flutter) were missing when a whole rooted device or emulator was connected. They are captured now.

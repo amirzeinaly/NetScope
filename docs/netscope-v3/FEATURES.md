@@ -17,7 +17,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 11 | Code generator, 26 outputs | Tested | Kotlin was compiled; JS, TS, JSON and Python were parsed. PHP and Go: Not Tested, no compiler here |
 | 12 | API Explorer with 5 exports | Tested | |
 | 13 | Schema versions and changes | Tested | |
-| 14 | Sessions on disk, crash recovery, markers, limits | In Progress | A session does not store the device, environment and rules that were active |
+| 14 | Sessions on disk, crash recovery, markers, limits, what was on while recording | Tested | |
 | 15 | Visual replay | In Progress | Recordings are listed but not played in step |
 | 15 | Request replay to a test server | Tested | |
 | 16 | WebSocket inspector | In Progress | Reconnect history. Single frames are Blocked: the library joins them |
@@ -31,7 +31,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 20 | Bug reports: Markdown, HTML, JSON, PDF by print | In Progress | ZIP, own templates, GitHub, GitLab, Jira and Linear |
 | 21 | Data tools, JSONPath, table view, hints | In Progress | Breadcrumb, expand to level, QR code |
 | 22 | Notes, tags, saved searches, focus, tabs, own window | In Progress | Domain tree, bookmark groups, tag colours and renaming, two requests in one split |
-| 23 | Workspaces | In Progress | Export and import of a whole workspace |
+| 23 | Workspaces, export and import in one file | Tested | |
 | 24 | Global search, palette, custom shortcuts | Tested | |
 | 25 | Extensions, declarative | In Progress | No custom viewers. Code is not run, on purpose |
 | 26 | Sensitive data protection | In Progress | HAR export is not redacted (it warns). Copying a redacted request on its own |

@@ -102,7 +102,7 @@ const api = {
   'POST /api/search': (terms) => searchAll(terms),
   'POST /api/har': async ({ ids }) => { for (const id of ids) await spaces.restore(id); return proxy.har(ids); },
   'POST /api/import': (har) => proxy.importHar(har),
-  'POST /api/pause': ({ paused }) => proxy.setPaused(!!paused),
+  'POST /api/pause': ({ paused }) => spaces.setPaused(!!paused),
   'POST /api/resume': ({ id, edit }) => ({ ok: proxy.resume(id, edit) }),
   'POST /api/message': ({ id, edit }) => ({ ok: proxy.resumeMessage(id, edit) }),
   'POST /api/network': async (input) => {
@@ -138,6 +138,7 @@ const api = {
   'POST /api/rules/reset': ({ id }) => proxy.resetRule(id),
   'POST /api/doc': ({ key, value }) => spaces.setDoc(key, value),
   'GET /api/sessions': () => spaces.sessions(),
+  'GET /api/session/sources': (_, query) => spaces.sessionSources(query.get('id')),
   'POST /api/session/new': (options) => spaces.newSession(options),
   'POST /api/session/open': ({ id }) => spaces.openSession(id),
   'POST /api/session/update': (change) => spaces.updateSession(change),
@@ -176,10 +177,13 @@ async function savedEntry(session, id) {
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 const publicFiles = readdirSync(join(root, 'public'));
+// Files made for one download are gone after it.
+const sendOnce = ({ path, name }) => [createReadStream(path).on('close', () => unlink(path, () => {})), name];
 // Captured bytes are always sent as an opaque download: with their own type they could run as a page of this origin.
 const downloads = {
   '/api/body': async (query) => { await spaces.restore(query.get('id')); return [proxy.body(query.get('id'), query.get('part')), 'body.bin']; },
-  '/api/session/export': async (query) => { const { path, name } = await spaces.exportSession(query.get('id'), query.get('redact') !== '0'); return [createReadStream(path).on('close', () => unlink(path, () => {})), name]; },
+  '/api/session/export': async (query) => sendOnce(await spaces.exportSession(query.get('id'), query.get('redact') !== '0')),
+  '/api/workspace/export': async (query) => sendOnce(await spaces.exportWorkspace({ sessions: query.get('sessions') !== '0', redacted: query.get('redact') !== '0' })),
   '/api/event/file': async (query) => { const r = await spaces.store.call('eventFile', Number(query.get('id'))); return [r?.file && Buffer.from(r.file), JSON.parse(r?.data ?? '{}').name ?? 'file.bin']; },
   '/api/har': () => [Readable.from(proxy.harChunks(spaces.restore)), 'netscope.har'],
 };
@@ -231,9 +235,9 @@ const ui = http.createServer(async (req, res) => {
     unlink(path, () => {});
     return res.writeHead(done[0], { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(done[1]));
   }
-  if (req.method === 'POST' && pathname === '/api/session/import') {
-    const path = spaces.temp('import.netscope');
-    const answer = await pipeline(req, createWriteStream(path)).then(() => spaces.importSession(path)).then((session) => [200, session], (e) => [400, { error: e.message }]);
+  if (req.method === 'POST' && ['/api/session/import', '/api/workspace/import'].includes(pathname)) {
+    const path = spaces.temp('import.netscope'), read = pathname.includes('workspace') ? spaces.importWorkspace : spaces.importSession;
+    const answer = await pipeline(req, createWriteStream(path)).then(() => read(path)).then((made) => [200, made], (e) => [400, { error: e.message }]);
     return res.writeHead(answer[0], { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(answer[1]));
   }
   const key = `${req.method} ${pathname}`;

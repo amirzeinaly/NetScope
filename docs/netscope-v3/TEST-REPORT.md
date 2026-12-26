@@ -1,6 +1,8 @@
-# Test report, 1.4.0
+# Test report, 1.5.0
 
-`npm test`: 103 tests, 103 passed.
+`npm test`: 104 tests, 104 passed.
+
+New in 1.5.0: a workspace was exported and imported through the running server, with and without hiding sensitive data, and its rules, environments, notes and sessions were compared. The dialogs were looked at in the dark theme. Not Tested: very large workspaces, the light theme.
 
 New in 1.4.0, on `emulator-5554`:
 

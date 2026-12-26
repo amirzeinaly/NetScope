@@ -1,7 +1,7 @@
 // Runs the whole server on ports of its own, as the page would use it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,6 +75,39 @@ test('workspaces keep their sessions, rules and notes to themselves', async () =
   assert.ok(!existsSync(join(dir, 'workspaces', w.id)));
   await post('rules', []);
   assert.equal(JSON.parse(readFileSync(join(dir, 'workspaces.json'), 'utf8')).list.length, 1);
+});
+test('a session remembers what was on, and a workspace moves to another NetScope in one file', async () => {
+  await post('session/new', { name: 'With rules' });
+  await post('rules', [{ id: '1', name: 'Slow wallet', enabled: true, pattern: '/x', action: 'mock', body: '{"password":"hunter2"}', setHeaders: { Authorization: 'Bearer hunter2', Cookie: 'sid=hunter2' } }]);
+  await post('doc', { key: 'environments', value: { active: 'dev', list: [{ id: 'dev', name: 'Dev', vars: { password: 'plain-pass', host: 'a.test' }, secrets: ['api_key'] }] } });
+  await post('doc', { key: 'simulation', value: { active: 'slow-3g' } });
+  await post('doc', { key: 'mcp', value: { enabled: true } });
+  await post('secret', { env: 'dev', name: 'api_key', value: 'never-leaves' });
+  await through('/moved');
+  await until(async () => (await get('sessions')).find((s) => s.name === 'With rules').requests === 1);
+  await post('rules', []);
+  const kept = (await get('sessions')).find((s) => s.name === 'With rules');
+  assert.deepEqual([kept.meta.rules, kept.meta.environments, kept.meta.networks, (await get(`session/sources?id=${kept.id}`))[0].requests], [['Slow wallet'], ['Dev'], ['Slow 3G'], 1]);
+  await post('rules', [{ id: '1', name: 'Slow wallet', enabled: true, pattern: '/x', action: 'mock', body: '{"password":"hunter2"}', setHeaders: { Authorization: 'Bearer hunter2', Cookie: 'sid=hunter2' } }]);
+  for (const redact of [1, 0]) {
+    const file = Buffer.from(await (await fetch(`${base}/api/workspace/export?redact=${redact}`)).arrayBuffer());
+    assert.deepEqual([file.includes('never-leaves'), file.includes('plain-pass'), file.includes('hunter2')], [false, !redact, !redact]);
+    await assert.rejects(post('session/import', file), /not a NetScope session file/);
+    const before = (await get('sessions')).map((s) => [s.id, s.requests]).sort(), w = await post('workspace/import', file);
+    await post('workspace/switch', { id: w.id });
+    const there = await get('state');
+    assert.deepEqual([w.name, there.rules.map((r) => [r.name, r.enabled]), there.docs.environments.list[0].vars.host, there.docs.mcp, there.docs.notes.a, there.docs.simulation?.active ?? ''], ['My workspace (imported)', [['Slow wallet', false]], 'a.test', undefined, 'first', '']);
+    assert.deepEqual((await get('sessions')).filter((s) => s.id !== there.session.id).map((s) => [s.id, s.requests]).sort(), before);
+    await post('workspace/switch', { id: 'default' });
+    await post('workspace/delete', { id: w.id });
+  }
+  const count = (await get('state')).workspace.list.length;
+  await assert.rejects(post('workspace/import', Buffer.from('nonsense')), /not a NetScope workspace file/);
+  const session = Buffer.from(await (await fetch(`${base}/api/session/export?id=${kept.id}`)).arrayBuffer());
+  await assert.rejects(post('workspace/import', session), /not a NetScope workspace file/);
+  assert.deepEqual([(await get('state')).workspace.list.length, readdirSync(join(dir, 'temp')).length], [count, 0]);
+  await post('rules', []);
+  await post('doc', { key: 'simulation', value: null });
 });
 test('refuses unknown settings and other origins', async () => {
   await assert.rejects(post('doc', { key: '__proto__', value: {} }), /Unknown setting/);

@@ -16,6 +16,7 @@ export function checkSimulation(input = {}) {
   if (scope.kind !== 'all' && !scope.value) throw new Error('Enter what the simulation applies to');
   return { profiles, active, scope };
 }
+export function activeProfile(settings) { const { profiles, active } = checkSimulation(settings); return PROFILES[active] ?? profiles[active]; }
 export function createSimulation(settings, random = Math.random) {
   const { profiles, active, scope } = checkSimulation(settings), p = PROFILES[active] ?? profiles[active];
   if (!p) return undefined;
