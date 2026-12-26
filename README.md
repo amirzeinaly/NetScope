@@ -10,7 +10,7 @@ Open http://127.0.0.1:45456, go to **Devices** and pick what to capture. Needs N
 
 ## Desktop app
 
-Windows and macOS are built from the same code.
+Windows and macOS are built from the same code. Pushing a tag such as `v1.13.0` builds both on GitHub, starts each once, and publishes the release (`.github/workflows/release.yml`).
 
 **macOS:** `npm run dist:mac`, on a Mac, builds `dist/NetScope-<version>-arm64.dmg` for Apple Silicon. Open it and drag NetScope to Applications. It is not notarized by Apple, so on another Mac the first start is blocked: allow it under System Settings, Privacy & Security, Open Anyway. Data lives in `~/Library/Application Support/NetScope/data`. In the shortcuts below, `Ctrl` is `Cmd`.
 
