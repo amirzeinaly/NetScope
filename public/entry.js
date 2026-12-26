@@ -2,7 +2,7 @@
 export const SLOW = 1000, VERY_SLOW = 10_000;
 export const TYPES = { json: 'JSON', html: 'HTML', js: 'JavaScript', css: 'CSS', image: 'Image', xml: 'XML', font: 'Font', media: 'Media', proto: 'Protobuf', text: 'Text', ws: 'WebSocket', tls: 'TLS', other: 'Other' };
 export const STATUSES = ['1xx', '2xx', '3xx', '4xx', '5xx', 'Failed', 'Pending', 'Paused', 'Blocked', 'Tunnel'];
-export const METHOD_COLOR = { GET: 'ok', POST: 'info', PUT: 'orange', PATCH: 'violet', DELETE: 'bad', HEAD: 'cyan' };
+export const METHOD_COLOR = { GET: 'ok', POST: 'info', PUT: 'orange', PATCH: 'violet', DELETE: 'bad', HEAD: 'cyan', WS: 'violet' };
 export const TLS_ERRORS = {
   'cert-rejected': 'Certificate rejected', closed: 'TLS closed by the app', reset: 'TLS reset by the app', 'no-shared-cipher': 'No shared TLS cipher', 'handshake-timeout': 'TLS handshake timed out',
 };
@@ -38,6 +38,7 @@ export function describe(e) {
 const STATE_COLOR = { Paused: 'warn', Failed: 'bad', Tunnel: 'dim', Blocked: 'muted', Pending: 'warn' };
 export function statusOf(e) {
   if (STATE_COLOR[e.group]) return [e.group === 'Blocked' && e.duration === undefined ? 'Hanging' : e.group, STATE_COLOR[e.group]];
+  if (e.kind === 'ws' && e.status === 101) return e.ws?.open ? ['Live', 'ok'] : ['Closed', 'dim'];
   if (e.grpc?.code > 0) return [`${e.status} · ${e.grpc.code}`, 'bad'];
   return [String(e.status), e.status < 200 ? 'dim' : e.status < 300 ? 'ok' : e.status < 400 ? '' : 'bad'];
 }

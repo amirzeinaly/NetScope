@@ -1,4 +1,4 @@
-import { $, btn, clock, copy, drag, el, icon, iconBtn, menu, size, store, time, toast } from './ui.js';
+import { $, btn, clock, copy, drag, el, icon, iconBtn, menu, size, store, time, toast, liveDot, elapsed, number } from './ui.js';
 import { area, bodyPath, call, download, field, headersToText, line, prefs, remember, saveFile, textToHeaders } from './lib.js';
 import { pretty } from './json.js';
 import { METHOD_COLOR, SLOW, statusOf, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
@@ -103,7 +103,7 @@ function drawHead() {
   head.replaceChildren(el('div', { className: 'ititle' }, el('span', { className: `method-badge ${METHOD_COLOR[e.verb] ?? 'dim'}`, textContent: e.verb }), el('h1', { textContent: path, title: e.url })),
     el('div', { className: 'bar' }, iconBtn('copy', 'Copy URL', () => copy(e.url, 'URL copied'), { 'data-key': 'Ctrl+C' }), iconBtn('x', 'Close', closeInspector, { 'data-key': 'Esc' })),
     el('div', { className: 'iorigin cut', textContent: url?.origin ?? e.url, title: e.url }), el('div', { className: 'bar iactions' }, http && !e.held && btn([icon('play'), 'Resend'], () => resend(e), { className: 'btn primary', 'data-tip': 'Send again unchanged', 'data-key': 'Ctrl+Enter' }), more),
-    el('div', { className: 'imeta' }, el('span', { className: `strong ${color}` }, icon(statusIcon), `${status}${e.statusText && e.status && !e.held ? ` ${e.statusText}` : ''}`), e.duration !== undefined && el('span', { className: pace && `strong ${pace}` }, el('span', { className: pace || 'dim', style: 'display:flex' }, icon('clock')), time(e.duration)), e.size !== undefined && chosenText(size(e.size)), e.type && el('span', { className: 'cut', textContent: e.type.split(';')[0], title: e.type }), e.imported && el('span', { className: 'dim', textContent: 'Imported' })));
+    el('div', { className: 'imeta' }, el('span', { className: `strong ${color}` }, e.ws?.open ? liveDot() : icon(statusIcon), `${status}${e.statusText && e.status && !e.held && e.kind !== 'ws' ? ` ${e.statusText}` : ''}`), e.duration !== undefined && el('span', { className: pace && `strong ${pace}` }, el('span', { className: pace || 'dim', style: 'display:flex' }, icon('clock')), time(e.duration)), e.ws?.open && el('span', {}, el('span', { className: 'dim', style: 'display:flex' }, icon('clock')), elapsed(e.startedAt)), e.ws && el('span', {}, el('span', { className: 'dim', style: 'display:flex' }, icon('in')), number(e.ws.in), el('span', { className: 'dim', style: 'display:flex' }, icon('out')), number(e.ws.out)), e.size !== undefined && chosenText(size(e.size)), e.type && el('span', { className: 'cut', textContent: e.type.split(';')[0], title: e.type }), e.imported && el('span', { className: 'dim', textContent: 'Imported' })));
   drawBanner();
 }
 function drawBanner() {

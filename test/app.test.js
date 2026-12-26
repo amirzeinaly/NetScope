@@ -6,7 +6,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 const UI = 45491, PROXY = 8891, base = `http://127.0.0.1:${UI}`, dir = mkdtempSync(join(tmpdir(), 'netscope-app-'));
 let app, page;
@@ -108,6 +108,18 @@ test('a session remembers what was on, and a workspace moves to another NetScope
   assert.deepEqual([(await get('state')).workspace.list.length, readdirSync(join(dir, 'temp')).length], [count, 0]);
   await post('rules', []);
   await post('doc', { key: 'simulation', value: null });
+});
+test('an open socket shows its last message in the list, and never writes that to the list on disk', async () => {
+  const site = new WebSocketServer({ server: upstream }), host = `127.0.0.1:${upstream.address().port}`;
+  site.on('connection', (ws) => ws.send('token-in-message'));
+  const ws = new WebSocket(`ws://127.0.0.1:${PROXY}/live`, { headers: { host } });
+  const shown = await until(async () => (await get('state')).entries.find((e) => e.ws?.last));
+  assert.deepEqual([shown.ws.open, shown.ws.in, shown.ws.last.text], [true, 1, 'token-in-message']);
+  const { session } = await get('state'), saved = await until(async () => (await get(`session/summaries?id=${session.id}`)).find((e) => e.kind === 'ws' && e.ws?.in));
+  assert.deepEqual(saved.ws, { in: 1, out: 0 });
+  ws.close();
+  await until(async () => !(await get('state')).entries.find((e) => e.id === shown.id).ws.open);
+  site.close();
 });
 test('refuses unknown settings and other origins', async () => {
   await assert.rejects(post('doc', { key: '__proto__', value: {} }), /Unknown setting/);

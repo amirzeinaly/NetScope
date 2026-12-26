@@ -306,8 +306,11 @@ test('passes WebSockets through and records messages', async () => {
     return d?.messages?.length === 2 && d;
   });
   assert.deepEqual(e.messages.map((m) => [m.fromClient, m.text]), [[true, 'hey'], [false, 'echo hey']]);
+  const { at, ...last } = e.ws.last;
+  assert.deepEqual([e.ws.in, e.ws.out, e.ws.open, last, at > 0], [1, 1, true, { text: 'echo hey', fromClient: false }, true]);
   ws.close();
   await until(() => proxy.list().find((x) => x.id === e.id).duration !== undefined);
+  assert.equal(proxy.list().find((x) => x.id === e.id).ws.open, false);
 });
 
 async function openSocket() {

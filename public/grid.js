@@ -18,6 +18,8 @@ export class Grid {
     this.scroll.addEventListener('dblclick', () => this.onOpen());
     this.scroll.addEventListener('contextmenu', (e) => { const id = this.idOf(e); if (!id) return; e.preventDefault(); if (!this.selected.has(id)) this.select(id); this.onContext({ x: e.clientX, y: e.clientY }); });
     this.scroll.addEventListener('keydown', (e) => this.key(e));
+    this.scroll.addEventListener('pointerdown', (e) => { this.pressed = !!e.target.closest('.row'); });
+    for (const type of ['pointerup', 'pointercancel', 'dragend']) addEventListener(type, () => { if (!this.pressed) return; this.pressed = false; setTimeout(() => { if (this.late) { this.late = false; this.draw(); } }); });
     this.head.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(this.menuItems(), { x: e.clientX, y: e.clientY }); });
     this.layout();
   }
@@ -85,6 +87,8 @@ export class Grid {
     this.draw();
   }
   draw() {
+    // A row that is replaced while the mouse button is down never gets its click.
+    if (this.pressed) { this.late = true; return; }
     const h = this.rowHeight, from = Math.max(0, Math.floor(this.scroll.scrollTop / h) - SPARE), to = Math.min(this.items.length, from + Math.ceil(this.scroll.clientHeight / h) + 2 * SPARE), rows = [];
     for (let i = from; i < to; i++) {
       const item = this.items[i], chosen = this.selected.has(item.id);

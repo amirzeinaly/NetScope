@@ -1,6 +1,8 @@
-# Test report, 1.6.0
+# Test report, 1.7.0
 
-`npm test`: 106 tests, 106 passed.
+`npm test`: 107 tests, 107 passed.
+
+New in 1.7.0: three local sockets, one with about 8 messages a second, were watched in the page. State, running time, counters and the last message followed, and a row could be clicked while they ran.
 
 New in 1.6.0: rules were dragged with the mouse inside a group and into another one, moved with the arrow keys and a drag was cancelled with Esc. One test compares the preview of a rewrite with what the running rule then answers. Not Tested: touch, a list longer than the window, the light theme.
 

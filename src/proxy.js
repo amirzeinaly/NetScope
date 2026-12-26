@@ -23,7 +23,7 @@ const MAX_BODY_BYTES = 50 * 1024 * 1024;
 // Larger texts are fetched on their own instead of inside the details.
 const INLINE_BYTES = 1024 * 1024;
 const SEARCH_SLICE = 4 * 1024 * 1024;
-const MAX_WS_MESSAGES = 5000, MAX_WS_BYTES = 64 * 1024;
+const WS_PREVIEW = 160, MAX_WS_MESSAGES = 5000, MAX_WS_BYTES = 64 * 1024;
 const SEND_TIMEOUT = 120_000;
 const DECODERS = { gzip: zlib.gunzip, deflate: zlib.inflate, br: zlib.brotliDecompress, zstd: zlib.zstdDecompress };
 
@@ -56,7 +56,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     id: e.id, n: e.n, kind: e.kind, method: e.method, url: e.url, status: e.status, error: e.error,
     startedAt: e.startedAt, duration: e.duration, size: e.response?.size,
     statusText: e.statusText, protocol: e.protocol, requestSize: e.request?.size, data: e.data, mocked: e.mocked, edited: e.edited, held: e.held, aborted: e.aborted, fp: e.fp,
-    grpc: grpcStatus(e.response), blocked: e.blocked, simulated: e.simulated, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String([e.response.headers['content-type'] ?? ''].flat()[0]),
+    grpc: grpcStatus(e.response), ws: e.ws && { ...e.ws, open: !!e.open, last: e.last }, blocked: e.blocked, simulated: e.simulated, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String([e.response.headers['content-type'] ?? ''].flat()[0]),
   });
   const changed = (e) => { onEvent({ type: 'entry', entry: summary(e) }); onSave(e, record); };
   // What is written to disk. A body is handed over once, as it never changes without being replaced.
@@ -68,7 +68,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
       return { headers: shown(m.headers), raw: m.raw, trailers: m.trailers, size: m.size };
     };
     const detail = { request: bare('request'), response: bare('response'), messages: e.messages, phases: phasesOf(e) };
-    return { id: e.id, n: e.n, started: e.startedAt, summary: JSON.stringify({ ...summary(e), held: undefined }), detail: JSON.stringify(detail), bodies };
+    return { id: e.id, n: e.n, started: e.startedAt, summary: JSON.stringify({ ...summary(e), held: undefined, ws: e.ws }), detail: JSON.stringify(detail), bodies };
   }
 
   function add(entry) {
@@ -304,16 +304,23 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
 
   // Socket rules are looked up per message, so a change also reaches sockets that are already open.
   function attachSocket(request, client) {
-    const { id } = request, upstream = client.upstreamWebSocket;
+    const { id } = request, upstream = client.upstreamWebSocket, opened = entries.get(id);
     let closed = false;
+    if (opened) { opened.open = true; opened.ws ??= { in: 0, out: 0 }; changed(opened); }
     const handshake = { ...request, method: '' };
     const socketRules = () => rules.filter((r) => r.ws && r.matches({ ...handshake, method: r.method }));
     const record = (message) => {
       const entry = entries.get(id);
       if (!entry) return undefined;
       entry.messages ??= [];
+      entry.ws ??= { in: 0, out: 0 };
       entry.messages.push(message);
       if (entry.messages.length > MAX_WS_MESSAGES) entry.messages.shift();
+      if (!message.type) {
+        entry.ws[message.fromClient ? 'out' : 'in']++;
+        // Only for the list while the socket runs. It is not written to disk with the summary, which exports do not redact.
+        entry.last = { text: message.text.slice(0, WS_PREVIEW), fromClient: message.fromClient, at: message.at };
+      }
       changed(entry);
       return entry;
     };
@@ -345,7 +352,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     });
     for (const socket of [client, upstream]) {
       const fromClient = socket === client;
-      socket.once('close', (code, reason) => { releaseMessages(id); if (!closed) { closed = true; record({ id: ++messageCount, fromClient, at: Date.now(), type: 'close', text: `${code}${reason?.length ? ` ${reason}` : ''}` }); } });
+      socket.once('close', (code, reason) => { releaseMessages(id); if (!closed) { closed = true; const entry = entries.get(id); if (entry) entry.open = false; record({ id: ++messageCount, fromClient, at: Date.now(), type: 'close', text: `${code}${reason?.length ? ` ${reason}` : ''}` }); } });
       for (const type of ['ping', 'pong']) socket.on(type, (data) => record({ id: ++messageCount, fromClient, at: Date.now(), type, text: data.toString() }));
     }
   }
@@ -442,6 +449,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     await source.on('websocket-close', (e) => {
       const entry = entries.get(e.streamId);
       if (!entry) return;
+      entry.open = false;
       entry.duration = Date.now() - entry.startedAt;
       changed(entry);
     });

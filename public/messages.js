@@ -1,5 +1,5 @@
 // The messages of a WebSocket: filter, group by what they name, compare, bookmark and export.
-import { btn, clock, copy, el, icon, iconBtn, menu, number, size } from './ui.js';
+import { btn, clock, copy, el, icon, iconBtn, menu, number, size, liveDot, flash } from './ui.js';
 import { saveFile } from './lib.js';
 import { check, pick, plural } from './kit.js';
 import { messageRate, readMessage } from './protocols.js';
@@ -18,7 +18,7 @@ export function messageView({ entry, all, show, actions }) {
   const draw = () => {
     const from = Math.max(0, Math.floor(list.scrollTop / ROW) - 5), to = from + Math.ceil(list.clientHeight / ROW) + 10;
     space.style.height = `${items.length * ROW}px`;
-    space.replaceChildren(...items.slice(from, to).map((m, n) => { const next = items[from + n + 1], tag = read(m), row = el('button', { type: 'button', className: `msg ${m.id === chosen ? 'sel' : ''} ${m.dropped ? 'gone' : ''}`, 'data-id': m.id }, icon(m.fromClient ? 'out' : 'in'), el('span', { className: 'dim', textContent: label(m) }), el('span', {}, marks.has(m.id) && icon('pin'), typeOfMessage(m) !== 'text' && el('span', { className: 'tag', textContent: TYPES[typeOfMessage(m)] }), tag.event && el('span', { className: 'tag', textContent: tag.event }), m.text.slice(0, 400)), el('span', { className: m.dropped ? 'bad' : m.edited ? 'warn' : 'dim', title: next ? `${number(m.at - next.at)} ms after the one before` : '', textContent: m.dropped ? 'dropped' : m.edited ? 'edited' : clock(m.at) })); row.style.top = `${(from + n) * ROW}px`; return row; }));
+    space.replaceChildren(...items.slice(from, to).map((m, n) => { const next = items[from + n + 1], tag = read(m), row = el('button', { type: 'button', className: `msg ${m.id === chosen ? 'sel' : ''} ${m.dropped ? 'gone' : ''}`, 'data-id': m.id }, icon(m.fromClient ? 'out' : 'in'), el('span', { className: 'dim', textContent: label(m) }), el('span', {}, marks.has(m.id) && icon('pin'), typeOfMessage(m) !== 'text' && el('span', { className: 'tag', textContent: TYPES[typeOfMessage(m)] }), tag.event && el('span', { className: 'tag', textContent: tag.event }), m.text.slice(0, 400)), el('span', { className: m.dropped ? 'bad' : m.edited ? 'warn' : 'dim', title: next ? `${number(m.at - next.at)} ms after the one before` : '', textContent: m.dropped ? 'dropped' : m.edited ? 'edited' : clock(m.at) })); row.style.top = `${(from + n) * ROW}px`; return flash(row, m.at); }));
   };
   const values = (k) => [...new Set(source.map((m) => read(m)[k]).filter(Boolean))].sort();
   function controls() {
@@ -28,7 +28,8 @@ export function messageView({ entry, all, show, actions }) {
   }
   function numbers() {
     const up = source.filter((m) => m.fromClient), down = source.filter((m) => !m.fromClient), sum = (l) => l.reduce((n, m) => n + weight(m), 0), bars = messageRate(source), top = Math.max(...bars.map((b) => b.count), 1), gone = source.findLast((m) => m.type === 'close'), span = source.length > 1 ? (source.at(-1).at - source[0].at) / 1000 : 0;
-    facts.textContent = `${gone || entry().duration !== undefined ? 'Closed' : 'Open'} · ${plural(down.length, 'message')} in, ${size(sum(down))} · ${number(up.length)} out, ${size(sum(up))}${span ? ` · ${(source.length / span).toFixed(1)} per second` : ''}`;
+    const live = !gone && !!entry().ws?.open;
+    facts.replaceChildren(live ? liveDot() : '', el('b', { className: live ? 'ok' : '', textContent: live ? 'Live' : 'Closed' }), ` · ${plural(down.length, 'message')} in, ${size(sum(down))} · ${number(up.length)} out, ${size(sum(up))}${span ? ` · ${(source.length / span).toFixed(1)} per second` : ''}`);
     rate.replaceChildren(...bars.map((b) => el('i', { style: `height:${Math.max(b.count ? 8 : 0, b.count / top * 100)}%`, title: `${clock(b.at)}: ${plural(b.count, 'message')} in ${b.seconds} s` })));
   }
   function update(force) {

@@ -1,4 +1,4 @@
-import { $, btn, clock, closeMenu, copy, el, icon, iconBtn, menu, number, popup, size, time, toast } from './ui.js';
+import { $, btn, clock, closeMenu, copy, el, icon, iconBtn, menu, number, popup, size, time, toast, liveDot, flash, elapsed } from './ui.js';
 import { call, download, pickJson, prefs, remember, saveFile } from './lib.js';
 import { describe, METHOD_COLOR, SLOW, statusOf, STATUSES, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
 import { parseQuery } from './query.js';
@@ -30,17 +30,19 @@ const FLAGS = { failed: ['Failed', (e) => e.failed], tls: ['TLS errors', (e) => 
 const KEPT = ['method', 'status', 'type', 'protocol', 'duration', 'size', 'flag'];
 const QUICK = {
   all: ['All', () => true], fetch: ['Fetch/XHR', (e) => e.fetch, 'Requests made by code: marked by the browser, or answered with JSON or XML'], js: ['JS', (e) => e.category === 'js'], css: ['CSS', (e) => e.category === 'css'], image: ['Images', (e) => e.category === 'image'], errors: ['Errors', (e) => e.failed],
-  html: ['HTML', (e) => e.category === 'html'], json: ['JSON', (e) => e.category === 'json'], xml: ['XML', (e) => e.category === 'xml'], font: ['Fonts', (e) => e.category === 'font'], media: ['Media', (e) => e.category === 'media'], ws: ['WebSocket', (e) => e.kind === 'ws'], redirect: ['Redirects', (e) => e.redirect], tls: ['TLS', (e) => e.category === 'tls'], other: ['Other', (e) => e.category === 'other' || e.category === 'text'],
+  html: ['HTML', (e) => e.category === 'html'], json: ['JSON', (e) => e.category === 'json'], xml: ['XML', (e) => e.category === 'xml'], font: ['Fonts', (e) => e.category === 'font'], media: ['Media', (e) => e.category === 'media'], ws: ['Sockets', (e) => e.kind === 'ws', 'WebSocket connections. The number is how many are open now.'], redirect: ['Redirects', (e) => e.redirect], tls: ['TLS', (e) => e.category === 'tls'], other: ['Other', (e) => e.category === 'other' || e.category === 'text'],
 };
-const MAIN_QUICK = ['all', 'fetch', 'js', 'css', 'image', 'errors'], SEARCH_MS = 120, REMOTE_MS = 600, REST = 4, MAX_HOSTS = 40;
+const MAIN_QUICK = ['all', 'fetch', 'js', 'css', 'image', 'ws', 'errors'], SEARCH_MS = 120, REMOTE_MS = 600, REST = 4, MAX_HOSTS = 40;
 let recording = true, connected = false, arrived = 0, report, showSources, sourcesChanged;
 
 /* Columns */
 const cell = (cls, ...c) => el('div', { className: `td ${cls}`, role: 'gridcell' }, c);
 const titled = (cls, text) => Object.assign(cell(cls, text), { title: text });
 const speed = (e) => e.kind !== 'http' || !(e.duration >= SLOW) ? '' : e.duration >= VERY_SLOW ? 'bad' : 'warn';
+const SHORT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const FULL_BAR = 1500, TRACK_FROM = 150;
 function timeCell(e) {
+  if (e.ws?.open) return cell('time ok', elapsed(e.startedAt), el('span'));
   if (e.duration === undefined) return cell('time', el('span', { className: 'muted', textContent: '–' }));
   const bar = el('i');
   bar.style.width = `${Math.min(100, e.duration / FULL_BAR * 100)}%`;
@@ -50,15 +52,15 @@ const text = (id, label, width, pick, more = {}) => ({ id, label, width, sort: p
 const COLUMNS = [
   { id: 'n', label: 'Number', width: 46, fixed: true, sort: (e) => e.n, cell: (e) => cell('n', number(e.n)) },
   { id: 'method', label: 'Method', width: 84, narrow: 76, fixed: true, sort: (e) => e.verb, cell: (e) => cell(`method ${METHOD_COLOR[e.verb] ?? 'dim'}`, e.verb) },
-  { id: 'status', label: 'Status', width: 84, narrow: 78, fixed: true, sort: (e) => e.status ?? 0, cell: (e) => { const [label, color] = statusOf(e); return cell(`status ${color}`, label); } },
+  { id: 'status', label: 'Status', width: 84, narrow: 78, fixed: true, sort: (e) => e.status ?? 0, cell: (e) => { const [label, color] = statusOf(e); return cell(`status ${color}`, e.ws?.open && liveDot(), label); } },
   text('host', 'Host', 140, (e) => e.host, { narrow: 126 }),
   { id: 'path', label: 'Path', fixed: true, sort: (e) => e.path, cell(e, grid) {
     const shown = e.kind === 'tls' ? TLS_ERRORS[e.error] ?? 'TLS handshake failed' : e.kind === 'tunnel' ? 'Left encrypted' : e.path, tag = (label) => el('span', { className: 'tag after', textContent: label });
     return Object.assign(cell('path', e.count > 1 && el('button', { type: 'button', className: 'expand', tabIndex: -1, 'aria-label': 'Show each failure' }, icon(openGroups.has(e.key) ? 'down' : 'right')), e.pinned && icon('pin'), e.count > 1 && el('span', { className: 'tag', textContent: `${number(e.count)}×` }),
-      grid.hostInPath && el('span', { className: 'dim', textContent: e.host }), shown, e.mocked ? tag('Mocked') : e.edited && tag('Edited'), e.simulated && tag('Simulated'), !e.count && e.repeats && e.repeats.kind !== 'similar' && Object.assign(tag(`×${number(e.repeats.count)}`), { title: 'Repeated request' }), e.note && icon('note'), e.tags?.map((t) => el('span', { className: 'tag after', style: tagColor(t), textContent: t }))), { title: e.url });
+      grid.hostInPath && el('span', { className: 'dim', textContent: e.host }), shown, e.ws?.last && el('span', { className: 'ws-last mono' }, icon(e.ws.last.fromClient ? 'out' : 'in'), e.ws.last.text), e.mocked ? tag('Mocked') : e.edited && tag('Edited'), e.simulated && tag('Simulated'), !e.count && e.repeats && e.repeats.kind !== 'similar' && Object.assign(tag(`×${number(e.repeats.count)}`), { title: 'Repeated request' }), e.note && icon('note'), e.tags?.map((t) => el('span', { className: 'tag after', style: tagColor(t), textContent: t }))), { title: e.url });
   } },
   { id: 'time', label: 'Time', width: 146, narrow: 118, sort: (e) => e.duration ?? -1, cell: timeCell },
-  { id: 'size', label: 'Size', width: 82, narrow: 76, sort: (e) => e.size ?? -1, cell: (e) => cell('num', size(e.size)) },
+  { id: 'size', label: 'Size', width: 82, narrow: 76, sort: (e) => e.size ?? -1, cell: (e) => e.ws ? Object.assign(cell('num', flash(el('span', { className: `ws-count ${e.ws.open ? '' : 'dim'}`, textContent: `${SHORT.format(e.ws.in + e.ws.out)} msg` }), e.ws.last?.at)), { title: `${number(e.ws.in)} to app, ${number(e.ws.out)} to server` }) : cell('num', size(e.size)) },
   text('start', 'Start time', 86, (e) => clock(e.startedAt), { off: true, sort: (e) => e.startedAt }), text('end', 'End time', 86, (e) => e.duration === undefined ? '' : clock(e.startedAt + e.duration), { off: true, sort: (e) => e.startedAt + (e.duration ?? 0) }),
   text('source', 'Source', 150, (e) => e.from, { off: true }), text('protocol', 'Protocol', 86, (e) => e.protocol ?? '', { off: true }), text('type', 'Content type', 150, (e) => e.type ?? '', { off: true }),
   { id: 'requestSize', label: 'Request size', width: 104, off: true, sort: (e) => e.requestSize ?? -1, cell: (e) => cell('num', size(e.requestSize)) }, text('port', 'Port', 64, (e) => e.port, { off: true, sort: (e) => Number(e.port) }),
@@ -210,7 +212,7 @@ function buildQuick() {
     return el('div', { className: 'item' }, el('button', { type: 'button', role: 'tab', className: id === 'errors' ? 'bad' : '', 'aria-selected': String(prefs.quick === id), 'data-tip': hint, onclick: () => setQuick(id) }, label, count));
   }), el('div', { className: 'item' }, more));
 }
-function drawQuick(total, errors) { quickItems.all.textContent = number(total); quickItems.errors.textContent = errors ? number(errors) : ''; }
+function drawQuick(total, errors) { const open = [...entries.values()].filter((e) => e.ws?.open).length; quickItems.ws.replaceChildren(...(open ? [liveDot(), number(open)] : [])); quickItems.all.textContent = number(total); quickItems.errors.textContent = errors ? number(errors) : ''; }
 export function setQuick(id) { remember({ quick: id }); buildQuick(); refresh(); }
 export function showErrors() { clearFilters(); setQuick('errors'); }
 

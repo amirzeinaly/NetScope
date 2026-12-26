@@ -1,3 +1,10 @@
+# NetScope 1.7.0
+
+- Open WebSockets are shown as live: a pulsing dot with “Live”, the running time, a counter that lights up with every message, and the last message next to the path where there is room. Closed ones say “Closed” instead of 101.
+- New Sockets filter above the list, with the number of sockets that are open now.
+- New messages light up in the Messages tab.
+- Fixed: a click on a row could get lost while the list was updating.
+
 # NetScope 1.6.0
 
 - New: drag a rule by its handle to change the order or move it to another group. With the handle focused, the arrow keys do the same inside the group.

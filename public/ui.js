@@ -101,5 +101,12 @@ export function drag(handle, move) {
 export const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(`ns-${k}`)) ?? d; } catch { return d; } }, set(k, v) { try { if (v === undefined) localStorage.removeItem(`ns-${k}`); else localStorage.setItem(`ns-${k}`, JSON.stringify(v)); } catch { /* not remembered */ } } };
 export const size = (n) => n === undefined ? '' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(n < 102400 ? 1 : 0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
 export const time = (ms) => ms === undefined ? '' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} m ${Math.round(ms % 60_000 / 1000)} s`;
+// Things that move are redrawn often, so an animation picks up where it was instead of starting over.
+const PULSE = 1600, FLASH = 900;
+export const liveDot = () => el('span', { className: 'live-dot', style: `animation-delay:-${Date.now() % PULSE}ms`, 'aria-hidden': 'true' });
+export const flash = (node, at) => { const age = Date.now() - at; if (age >= 0 && age < FLASH) { node.classList.add('flash'); node.style.animationDelay = `-${age}ms`; } return node; };
+// The running time of something that is still open. All of them tick together, in place.
+export const elapsed = (since) => el('span', { className: 'elapsed', 'data-since': since, textContent: time(Date.now() - since) });
+setInterval(() => { for (const n of document.querySelectorAll('.elapsed')) n.textContent = time(Date.now() - n.dataset.since); }, 1000);
 export const number = (n) => n.toLocaleString('en');
 export const clock = (at) => new Date(at).toTimeString().slice(0, 8);
