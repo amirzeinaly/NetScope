@@ -1,6 +1,8 @@
-# Test report, 1.8.0
+# Test report, 1.9.0
 
-`npm test`: 107 tests, 107 passed.
+`npm test`: 108 tests, 108 passed.
+
+New in 1.9.0, in the page with 60 imported requests: the domain tree and its filter, tagging several requests, renaming, colours, removing with undo, and a second request next to the first. Not Tested: the tree with 100,000 requests.
 
 New in 1.8.0, the helper's relay on `emulator-5554`, without the firewall and with the user ID of `cash.bit24.stage`:
 

@@ -30,7 +30,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 19 | MCP server, 19 tools | Tested | HTTP on loopback. No stdio |
 | 20 | Bug reports: Markdown, HTML, JSON, PDF by print | In Progress | ZIP, own templates, GitHub, GitLab, Jira and Linear |
 | 21 | Data tools, JSONPath, table view, hints | In Progress | Breadcrumb, expand to level, QR code |
-| 22 | Notes, tags, saved searches, focus, tabs, own window | In Progress | Domain tree, bookmark groups, tag colours and renaming, two requests in one split |
+| 22 | Notes, tags with colours and renaming, domain tree, saved searches, focus, tabs, two requests side by side, own window | Tested | Bookmark groups are tags: tag the requests and choose Show |
 | 23 | Workspaces, export and import in one file | Tested | |
 | 24 | Global search, palette, custom shortcuts | Tested | |
 | 25 | Extensions, declarative | In Progress | No custom viewers. Code is not run, on purpose |

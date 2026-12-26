@@ -2,7 +2,8 @@
 export const $ = (id) => document.getElementById(id);
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) if (v !== undefined) { if (k in node) node[k] = v; else node.setAttribute(k, v); }
+  // `list` exists as a property that can only be read.
+  for (const [k, v] of Object.entries(props)) if (v !== undefined) { if (k in node && k !== 'list') node[k] = v; else node.setAttribute(k, v); }
   node.append(...children.flat(Infinity).filter((c) => c !== undefined && c !== null && c !== false));
   return node;
 }

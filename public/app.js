@@ -27,7 +27,7 @@ import { showTools } from './tools.js';
 
 // A window with just one request, opened from the inspector.
 const alone = new URLSearchParams(location.search).get('inspect');
-if (alone) { document.body.classList.add('alone'); addEventListener('pagehide', () => store.set('detached', { w: innerWidth, h: innerHeight, x: screenX, y: screenY })); }
+if (alone) { document.body.classList.add('alone'); if (top === window) addEventListener('pagehide', () => store.set('detached', { w: innerWidth, h: innerHeight, x: screenX, y: screenY })); }
 let connection = 'connecting';
 const name = (device) => device.model.replaceAll('_', ' ').trim();
 function drawSource() {

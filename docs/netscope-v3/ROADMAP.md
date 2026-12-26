@@ -11,6 +11,5 @@
 
 ## Next, in this order
 
-1. Domain tree, tag management, two requests in one split.
-2. Bug reports as ZIP and own templates.
-3. Smoother live screen, with scrcpy where it is installed.
+1. Bug reports as ZIP and own templates.
+2. Smoother live screen, with scrcpy where it is installed.

@@ -141,3 +141,16 @@ test('redaction can be extended and narrowed', () => {
   assert.equal(r.header('x-user', 'abc'), '••••••');
   assert.equal(r.text('has s3cr3t-value inside'), 'has •••••• inside');
 });
+
+test('puts traffic in a tree of domains and finds the same requests again', async () => {
+  const { buildTree, domainOf, inPlace, renameTag } = await import('../public/tree.js');
+  assert.deepEqual(['a.b.example.com', 'shop.example.co.uk', 'example.com', '10.0.0.1:80', 'localhost:3000', 'x.y.co'].map(domainOf), ['example.com', 'example.co.uk', 'example.com', '10.0.0.1', 'localhost', 'y.co']);
+  const list = [['api.x.com', '/api/v3/user/1?a=1'], ['api.x.com', '/api/v3/user/2', true], ['api.x.com', '/api/v30'], ['x.com', '/'], ['cdn.x.com', '/a.png'], ['', 'bad']].map(([host, path, failed]) => ({ host, path, failed }));
+  const [x] = buildTree(list), api = x.children.find((c) => c.name === 'api.x.com');
+  assert.deepEqual([x.name, x.count, x.failed, api.count, api.children[0].children.map((c) => [c.name, c.count])], ['x.com', 5, 1, 3, [['/v3', 2], ['/v30', 1]]]);
+  const check = (nodes) => { for (const n of nodes) { assert.equal(list.filter(inPlace(n.place)).length, n.count, n.name); check(n.children); } };
+  check([x]);
+  const notes = { 1: { tags: ['bug', 'old'] }, 2: { tags: ['old'] }, 3: { text: 'keep', tags: ['old'] }, 4: { text: 'other' } };
+  assert.deepEqual(renameTag(notes, 'old', 'bug'), { 1: { tags: ['bug'] }, 2: { tags: ['bug'] }, 3: { text: 'keep', tags: ['bug'] }, 4: { text: 'other' } });
+  assert.deepEqual(Object.keys(renameTag(notes, 'old')), ['1', '3', '4']);
+});

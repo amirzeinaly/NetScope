@@ -18,9 +18,10 @@ import { deleteEntries, exportHar, saveResponse, setTls, togglePin } from './tra
 import { SNIPPETS } from './snippets.js';
 import { passHostThrough } from './settings.js';
 import { showTab } from './shell.js';
+import { compare } from './compare.js';
 
 const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'];
-const HEX_BYTES = 65536, TABS = ['Response', 'Request', 'Headers', 'Timing'], LOADING_MS = 200;
+const HEX_BYTES = 65536, TABS = ['Response', 'Request', 'Headers', 'Timing'], LOADING_MS = 200, BESIDE_FROM = 760;
 let entry, full, version = 0, special, viewers = [], live, onClose, onContent, refreshing;
 
 export const current = () => entry;
@@ -28,6 +29,21 @@ export const currentViewer = () => viewers.at(-1);
 const head = el('header', { className: 'ihead' }), banner = el('div', { className: 'banner', hidden: true }), tabBar = el('div', { className: 'tabs', role: 'tablist' }), panes = el('div', { className: 'panes' });
 const dropViewers = () => { for (const v of viewers) v.destroy(); viewers = []; live = undefined; };
 const say = (name, title, text, ...actions) => el('div', { className: 'empty' }, icon(name), el('strong', { textContent: title }), text && el('p', { textContent: text }), actions);
+
+/* A second request next to the first. It is the page of the separate window, so it has everything that one has. */
+const own = el('div', { className: 'own' });
+let beside;
+export function closeBeside() { beside?.node.remove(); beside = undefined; }
+export const keepBeside = (has) => { if (beside && !has(beside.id)) closeBeside(); };
+export function openBeside(e) {
+  closeBeside();
+  if (prefs.solo) { remember({ solo: false }); applyLayout(); }
+  const title = `${e.verb ?? e.method} ${e.path || e.host}`;
+  beside = { id: e.id, node: el('div', { className: 'beside' }, el('div', { className: 'bar besidebar' }, el('span', { className: 'cut grow mono', textContent: title, title: e.url }),
+    e.kind === 'http' && btn([icon('split'), 'Compare'], () => { if (entry?.kind !== 'http' || entry.id === e.id) throw new Error('Select another request in the list to compare with'); return compare(entry, e); }, { className: 'btn ghost' }), iconBtn('x', 'Close the second request', closeBeside)),
+  el('iframe', { title, src: `/?inspect=${encodeURIComponent(e.id)}` })) };
+  $('inspector').append(beside.node);
+}
 
 /* Requests kept open side by side as tabs. The strip only shows once there are two. */
 const strip = el('div', { className: 'reqtabs', role: 'tablist', 'aria-label': 'Open requests', hidden: true }), closed = [];
@@ -46,7 +62,7 @@ export function inspectInTab(e) { if (entry && !open.length) open = [{ e: entry 
 export function detach(e) { const p = store.get('detached', { w: 760, h: 720, x: screenX + 60, y: screenY + 60 }), w = window.open(`/?inspect=${encodeURIComponent(e.id)}`, '_blank', `popup,width=${p.w},height=${p.h},left=${p.x},top=${p.y}`); if (!w) throw new Error('The window was blocked'); }
 export function inspect(e) {
   if (e) { if (open[at] && !open[at].pinned) open[at].e = e; else if (open[at] && open[at].e.id !== e.id) { open.push({ e }); at = open.length - 1; } } else if (open.length) { open = []; at = 0; strip.hidden = true; }
-  const box = $('inspector');
+  const box = own;
   entry = e;
   special = undefined;
   onContent();
@@ -115,7 +131,7 @@ function drawBanner() {
 function moreItems() {
   const e = entry, http = e.kind === 'http', viewer = currentViewer(), side = prefs.layout === 'side', maxed = work.classList.contains('max');
   return [http && !e.held && { label: 'Edit and resend in Send', icon: 'edit', key: 'E', run: () => editAndResend(e) }, http && { label: 'Mock response', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Rewrite', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause matching requests', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
-    http && { label: 'Generate code…', icon: 'code', key: 'Ctrl+G', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, http && { label: 'Response as a table', icon: 'split', disabled: !e.size, run: () => { remember({ body: 'Table' }); openTab('Response'); } }, http && { label: 'Query the response (JSONPath)', icon: 'search', disabled: !e.size, run: () => { remember({ body: 'Query' }); openTab('Response'); } }, { label: 'Note and tags…', icon: 'note', run: () => editNote(entry) }, { label: 'Open in a new window', icon: 'max', run: () => detach(entry) }, '-',
+    http && { label: 'Generate code…', icon: 'code', key: 'Ctrl+G', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, http && { label: 'Response as a table', icon: 'split', disabled: !e.size, run: () => { remember({ body: 'Table' }); openTab('Response'); } }, http && { label: 'Query the response (JSONPath)', icon: 'search', disabled: !e.size, run: () => { remember({ body: 'Query' }); openTab('Response'); } }, { label: 'Note and tags…', icon: 'note', run: () => editNote(entry) }, { label: 'Keep this one beside', icon: 'split', run: () => openBeside(entry) }, { label: 'Open in a new window', icon: 'max', run: () => detach(entry) }, '-',
     ...(http ? Object.keys(SNIPPETS).map((name) => ({ label: `Copy as ${name}`, icon: 'code', run: () => copySnippet(name, e) })) : []), http && { label: 'Copy response body', icon: 'copy', disabled: !e.size, run: () => copyBody(e) }, http && '-',
     http && { label: 'Save response', icon: 'download', key: 'Ctrl+S', disabled: !e.size, run: () => saveResponse(e) }, http && { label: 'Save request body', icon: 'download', disabled: !e.requestSize, run: () => download(bodyPath(e.id, 'request'), 'request-body') }, e.kind !== 'tls' && { label: 'Export as HAR', icon: 'download', run: () => exportHar([e]) }, '-',
     viewer?.format === 'json' && { label: 'Expand all', icon: 'unfold', run: () => viewer.expandAll() }, viewer?.format === 'json' && { label: 'Collapse all', icon: 'fold', run: () => viewer.collapseAll() }, viewer?.format === 'json' && '-',
@@ -125,7 +141,8 @@ function moreItems() {
 export const toggleSplit = () => { remember({ split: !prefs.split }); if (entry) drawPanes(); };
 export const toggleLayout = () => { remember({ layout: prefs.layout === 'side' ? 'bottom' : 'side' }); applyLayout(); };
 export const toggleMaximize = () => { if (entry && !prefs.solo) work.classList.toggle('max'); };
-export function closeInspector() { work.classList.remove('max'); remember({ solo: true }); applyLayout(); onClose(); }
+// A window or a second panel shows one request only, so there is nothing to go back to.
+export function closeInspector() { if (document.body.classList.contains('alone')) return; work.classList.remove('max'); remember({ solo: true }); applyLayout(); onClose(); }
 export function toggleInspector() { if (!prefs.solo) return closeInspector(); remember({ solo: false }); applyLayout(); }
 export const focusInspector = () => { if (prefs.solo) toggleInspector(); panes.querySelector('.content')?.focus(); };
 
@@ -360,5 +377,7 @@ export function initInspector(options) {
     const step = { ArrowLeft: -3, ArrowUp: -3, ArrowRight: 3, ArrowDown: 3 }[e.key];
     if (step) { e.preventDefault(); setSplit((store.get('split', {})[axis()] ?? EVEN[axis()]) + step); }
   };
+  $('inspector').append(own);
+  new ResizeObserver(([x]) => $('inspector').classList.toggle('stack', x.contentRect.width < BESIDE_FROM)).observe($('inspector'));
   inspect();
 }

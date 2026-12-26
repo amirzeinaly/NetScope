@@ -1,3 +1,10 @@
+# NetScope 1.9.0
+
+- New: the Domains button above the list shows the traffic as a tree of domains, hosts and paths, with counts and failures. Click a branch to see only its requests.
+- New: tag several requests at once, and Manage tags to rename, join, colour, show or remove them. Tags are also in Filters.
+- New: Open beside keeps one request next to the one selected in the list, with a button that compares the two.
+- Fixed: “Add note or tags” and the dialog for secret variables did not open.
+
 # NetScope 1.8.0
 
 - New: sockets and other direct connections are captured without root. Choose your app under Devices and allow the VPN the device asks about.

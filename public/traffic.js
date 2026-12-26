@@ -3,7 +3,7 @@ import { call, download, pickJson, prefs, remember, saveFile } from './lib.js';
 import { describe, METHOD_COLOR, SLOW, statusOf, STATUSES, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
 import { parseQuery } from './query.js';
 import { Grid } from './grid.js';
-import { applyLayout, current, detach, inspectInTab, focusInspector, initInspector, inspect, redraw, resetPanels } from './inspector.js';
+import { applyLayout, current, detach, inspectInTab, focusInspector, initInspector, keepBeside, openBeside, inspect, redraw, resetPanels } from './inspector.js';
 import { DuplicateIndex } from './duplicates.js';
 import { docs, onDoc, saveDoc, saveItem } from './docs.js';
 import { compare, findPartner, getBaseline, setBaseline } from './compare.js';
@@ -12,6 +12,7 @@ import { openEndpoint } from './explorer.js';
 import { contextActions, exporters, fill, runExporter, visibleTo } from './extensions.js';
 import { showTab } from './shell.js';
 import { deviceList } from './devices.js';
+import { buildTree, inPlace, labelOf, renameTag } from './tree.js';
 import { openReport } from './report.js';
 import { openReplay } from './replay.js';
 import { relatedLogs } from './logcat.js';
@@ -22,8 +23,8 @@ const entries = new Map(), hidden = new Set(), openGroups = new Set();
 export const duplicates = new DuplicateIndex();
 // A chosen set of requests, such as one group of duplicates, until the user goes back to all.
 let only, onlyLabel = '';
-const filters = { source: new Set(), method: new Set(), status: new Set(), host: new Set(), type: new Set(), protocol: new Set(), duration: new Set(), size: new Set(), flag: new Set() };
-const LABEL = { source: 'Source', method: 'Method', status: 'Status', host: 'Host', type: 'Type', protocol: 'Protocol', duration: 'Duration', size: 'Size', flag: '' };
+const filters = { source: new Set(), method: new Set(), status: new Set(), host: new Set(), type: new Set(), protocol: new Set(), duration: new Set(), size: new Set(), flag: new Set(), tag: new Set() };
+const LABEL = { source: 'Source', method: 'Method', status: 'Status', host: 'Host', type: 'Type', protocol: 'Protocol', duration: 'Duration', size: 'Size', flag: '', tag: 'Tag' };
 const DURATIONS = { 'under 100 ms': (d) => d < 100, '100 ms to 1 s': (d) => d >= 100 && d < 1000, '1 to 10 s': (d) => d >= 1000 && d < 10_000, 'over 10 s': (d) => d >= 10_000 };
 const SIZES = { 'under 10 KB': (s) => s < 10_240, '10 to 100 KB': (s) => s >= 10_240 && s < 102_400, '100 KB to 1 MB': (s) => s >= 102_400 && s < 1_048_576, 'over 1 MB': (s) => s >= 1_048_576 };
 const FLAGS = { failed: ['Failed', (e) => e.failed], tls: ['TLS errors', (e) => e.kind === 'tls'], mocked: ['Mocked', (e) => e.mocked], edited: ['Edited', (e) => e.edited], pinned: ['Pinned', (e) => e.pinned] };
@@ -72,10 +73,10 @@ let query = parseQuery('');
 const answers = new Map(), changedIds = new Set();
 const any = (set, test) => !set.size || [...set].some(test);
 function matcher() {
-  const { source, method, status, host, type, protocol, duration, size: sizes, flag } = filters, plain = Object.values(filters).every((s) => !s.size);
-  if (plain && query.empty && !hidden.size && !only && !focusTest) return undefined;
-  return (e) => !hidden.has(e.id) && (!only || only.has(e.id)) && (!focusTest || focusTest(e)) && (plain || (any(source, (v) => e.from === v || e.source?.device === v) && any(method, (v) => e.verb === v) && any(status, (v) => e.group === v) && any(host, (v) => e.host === v) && any(type, (v) => e.category === v) &&
-    any(protocol, (v) => e.protocol === v) && any(duration, (v) => DURATIONS[v](e.duration)) && any(sizes, (v) => SIZES[v](e.size)) && any(flag, (v) => FLAGS[v][1](e)))) && query.test(e, answers);
+  const { source, method, status, host, type, protocol, duration, size: sizes, flag, tag } = filters, plain = Object.values(filters).every((s) => !s.size);
+  if (plain && query.empty && !hidden.size && !only && !focusTest && !branch) return undefined;
+  return (e) => !hidden.has(e.id) && (!only || only.has(e.id)) && (!focusTest || focusTest(e)) && (!branch || branch.test(e)) && (plain || (any(source, (v) => e.from === v || e.source?.device === v) && any(method, (v) => e.verb === v) && any(status, (v) => e.group === v) && any(host, (v) => e.host === v) && any(type, (v) => e.category === v) &&
+    any(protocol, (v) => e.protocol === v) && any(duration, (v) => DURATIONS[v](e.duration)) && any(sizes, (v) => SIZES[v](e.size)) && any(flag, (v) => FLAGS[v][1](e)) && any(tag, (v) => !!e.tags?.includes(v)))) && query.test(e, answers);
 }
 // One row per group of repeated requests, in place of its last one.
 function groupRepeats(list) {
@@ -125,6 +126,7 @@ export function refresh() {
     drawQuick(total, errors);
     drawChips();
     tell(total);
+    treeChanged();
     if (grid.follow && grid.atEnd) { arrived = 0; jump.hidden = true; }
     rested = performance.now() + (performance.now() - start) * REST;
   }), Math.max(0, rested - performance.now()));
@@ -232,12 +234,12 @@ export function openFilters() {
   };
   const buckets = (table, pick) => new Map(Object.entries(table).map(([label, test]) => [label, all.filter((e) => pick(e) !== undefined && test(pick(e))).length])), hosts = tally((e) => e.host);
   popup(el('div', { className: 'menu filters', role: 'dialog', 'aria-label': 'Filters' }, all.length ? el('div', { className: 'cols' }, group('source', tally((e) => e.from), { cls: 'wide' }), group('host', hosts, { order: [...hosts.keys()].sort((a, b) => hosts.get(b) - hosts.get(a)), cls: 'wide' }),
-    group('method', tally((e) => e.verb)), group('status', tally((e) => e.group), { order: STATUSES }), group('type', tally((e) => e.category), { order: Object.keys(TYPES) }), group('flag', new Map(Object.entries(FLAGS).map(([k, [, test]]) => [k, all.filter(test).length])), { order: Object.keys(FLAGS) }),
+    group('method', tally((e) => e.verb)), group('status', tally((e) => e.group), { order: STATUSES }), group('type', tally((e) => e.category), { order: Object.keys(TYPES) }), group('flag', new Map(Object.entries(FLAGS).map(([k, [, test]]) => [k, all.filter(test).length])), { order: Object.keys(FLAGS) }), group('tag', all.reduce((m, e) => { for (const t of e.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1); return m; }, new Map())),
     group('duration', buckets(DURATIONS, (e) => e.duration), { order: Object.keys(DURATIONS) }), group('size', buckets(SIZES, (e) => e.size), { order: Object.keys(SIZES) }), group('protocol', tally((e) => e.protocol))) : el('p', { className: 'dim', textContent: 'Filters appear once there is traffic.' }),
-  el('div', { className: 'bar end' }, btn('Clear all filters', () => { clearFilters(); closeMenu(); }, { className: 'btn ghost' }))), undefined, filterButton);
+  el('div', { className: 'bar end' }, btn('Manage tags', () => { closeMenu(); manageTags(); }, { className: 'btn ghost' }), btn('Clear all filters', () => { clearFilters(); closeMenu(); }, { className: 'btn ghost' }))), undefined, filterButton);
 }
 function drawChips() {
-  const all = Object.entries(filters).flatMap(([name, set]) => [...set].map((value) => [name, value])), extra = [only && [onlyLabel || 'Chosen requests', () => showOnly()], focusTest && [`Focus: ${prefs.focus}`, () => setFocus()]].filter(Boolean);
+  const all = Object.entries(filters).flatMap(([name, set]) => [...set].map((value) => [name, value])), extra = [only && [onlyLabel || 'Chosen requests', () => showOnly()], focusTest && [`Focus: ${prefs.focus}`, () => setFocus()], branch && [labelOf(branch.place), () => setBranch()]].filter(Boolean);
   chipBox.hidden = !all.length && !extra.length;
   clearSearch.hidden = !search.value;
   chipBox.replaceChildren(...extra.map(([label, drop]) => el('span', { className: 'chip' }, el('span', { className: 'cut', textContent: label }), el('button', { type: 'button', 'aria-label': `Remove ${label}`, onclick: drop }, icon('x')))), ...all.map(([name, value]) => el('span', { className: 'chip' }, el('span', { className: 'cut', textContent: `${LABEL[name] ? `${LABEL[name]}: ` : ''}${nameOf(name, value)}` }), el('button', { type: 'button', 'aria-label': `Remove ${nameOf(name, value)}`, onclick() { filters[name].delete(value); filtersChanged(); } }, icon('x')))), el('button', { type: 'button', className: 'link', textContent: 'Clear all', onclick: () => clearFilters() }));
@@ -247,16 +249,44 @@ function drawChips() {
 export function clearFilters() {
   for (const set of Object.values(filters)) set.clear();
   only = undefined;
+  branch = undefined;
   if (prefs.focus) setFocus();
   if (prefs.quick !== 'all') setQuick('all');
   search.value = '';
   applySearch();
   filtersChanged();
 }
-export const hasFilters = () => !!only || !!prefs.focus || !!search.value || prefs.quick !== 'all' || Object.values(filters).some((s) => s.size);
+export const hasFilters = () => !!only || !!branch || !!prefs.focus || !!search.value || prefs.quick !== 'all' || Object.values(filters).some((s) => s.size);
 export const chosenSource = () => filters.source.size === 1 ? [...filters.source][0] : undefined;
 export function chooseSource(name) { filters.source.clear(); if (name) filters.source.add(name); filtersChanged(); }
 export const seenSources = () => new Set([...entries.values()].map((e) => e.from));
+
+/* The tree of domains. It counts everything that was captured, whatever the filters show. */
+let branch, drawnTree = 0, treeTimer;
+const TREE_MS = 1000, opened = new Set(), tree = el('div', { className: 'domains', role: 'tree', 'aria-label': 'Domains', hidden: true });
+function setBranch(place) { branch = place && !(branch && labelOf(branch.place) === labelOf(place)) ? { place, test: inPlace(place) } : undefined; drawTree(); refresh(); }
+function drawTree() {
+  clearTimeout(treeTimer);
+  treeTimer = undefined;
+  const start = performance.now();
+  const typing = tree.contains(document.activeElement) && document.activeElement.dataset.key, top = tree.scrollTop;
+  const rows = (nodes, depth) => nodes.flatMap((n) => {
+    const key = labelOf(n.place), open = opened.has(key), deeper = n.children.length > 0, flip = () => { if (!opened.delete(key)) opened.add(key); drawTree(); };
+    return [el('div', { className: `branch ${branch && labelOf(branch.place) === key ? 'on' : ''}`, role: 'treeitem', 'aria-level': depth + 1, 'aria-expanded': deeper ? String(open) : undefined, 'aria-selected': String(!!branch && labelOf(branch.place) === key), style: `padding-left:${depth * 14}px` },
+      el('button', { type: 'button', className: 'twist', tabIndex: -1, 'aria-label': open ? 'Close' : 'Open', style: deeper ? '' : 'visibility:hidden', onclick: flip }, icon(open ? 'down' : 'right')),
+      el('button', { type: 'button', className: 'cut', 'data-key': key, title: key, textContent: n.name, onclick: () => setBranch(n.place), onkeydown(e) { const all = [...tree.querySelectorAll('[data-key]')], next = all[all.indexOf(e.currentTarget) + ({ ArrowDown: 1, ArrowUp: -1 }[e.key] ?? NaN)]; if (next) { e.preventDefault(); next.focus(); } if (deeper && ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open))) { e.preventDefault(); flip(); } } }),
+      n.failed > 0 && el('span', { className: 'bad small', title: `${number(n.failed)} failed`, textContent: number(n.failed) }), el('span', { className: 'dim small', textContent: number(n.count) })), ...(open ? rows(n.children, depth + 1) : [])];
+  });
+  const all = buildTree(allEntries());
+  tree.replaceChildren(...(all.length ? rows(all, 0) : [el('p', { className: 'dim small', textContent: 'Domains appear once there is traffic.' })]));
+  tree.scrollTop = top;
+  // A large tree is drawn less often, so that it never takes more than a tenth of the time.
+  drawnTree = performance.now() + (performance.now() - start) * 10;
+  if (typing) [...tree.querySelectorAll('[data-key]')].find((b) => b.dataset.key === typing)?.focus();
+}
+function treeChanged() { if (!prefs.tree || treeTimer) return; treeTimer = setTimeout(drawTree, Math.max(0, drawnTree + TREE_MS - performance.now())); }
+export function toggleTree(on = !prefs.tree) { remember({ tree: on }); tree.hidden = !on; treeButton.setAttribute('aria-pressed', String(on)); if (on) drawTree(); else { clearTimeout(treeTimer); treeTimer = undefined; if (branch) setBranch(); } }
+const treeButton = iconBtn('tree', 'Domains', () => toggleTree(), { 'aria-pressed': 'false' });
 
 /* Notes, tags, focus and chosen requests */
 export const byId = (id) => entries.get(id);
@@ -269,9 +299,42 @@ const noteKey = (e) => e.id;
 function annotate(e) { const own = docs.notes?.[noteKey(e)]; e.note = own?.text; e.tags = own?.tags; }
 const annotateAll = () => { for (const e of entries.values()) annotate(e); if (current()) current().note = entries.get(current().id)?.note; refresh(); };
 export const tagged = () => [...new Set(Object.values(docs.notes ?? {}).flatMap((n) => n.tags ?? []))].sort();
+const tagInput = (tags = []) => line(tags.join(', '), { list: 'known-tags', placeholder: 'bug, wallet' });
 export function editNote(e) {
-  const own = docs.notes?.[noteKey(e)] ?? {}, note = area(own.text ?? '', 6, { className: 'field', dir: 'auto' }), tags = line((own.tags ?? []).join(', '), { list: 'known-tags', placeholder: 'bug, wallet' });
+  const own = docs.notes?.[noteKey(e)] ?? {}, note = area(own.text ?? '', 6, { className: 'field', dir: 'auto' }), tags = tagInput(own.tags);
   openDialog('Note and tags', [field('Note', note), field('Tags, separated by commas', tags), el('datalist', { id: 'known-tags' }, tagged().map((t) => el('option', { value: t })))], 'Save', () => { const list = [...new Set(tags.value.split(',').map((t) => t.trim()).filter(Boolean))], text = note.value.trim(); return saveItem('notes', noteKey(e), text || list.length ? { text: text || undefined, tags: list.length ? list : undefined, url: e.url, at: Date.now() } : undefined); });
+}
+// Adds tags to several requests at once and leaves their notes alone.
+function tagMany(list) {
+  const tags = tagInput();
+  openDialog(`Tag ${many(list.length)}`, [field('Tags to add, separated by commas', tags), el('datalist', { id: 'known-tags' }, tagged().map((t) => el('option', { value: t })))], 'Add', () => {
+    const more = tags.value.split(',').map((t) => t.trim()).filter(Boolean), next = { ...docs.notes };
+    if (!more.length) throw new Error('Enter a tag');
+    for (const e of list) { const own = next[noteKey(e)]; next[noteKey(e)] = { ...own, tags: [...new Set([...(own?.tags ?? []), ...more])], url: e.url, at: Date.now() }; }
+    return saveDoc('notes', next);
+  });
+}
+export function manageTags() {
+  const box = el('div', { className: 'lines' }), colorOf = (t) => /--(\w+)/.exec(tagColor(t))[1];
+  const setColor = async (t, c) => { await saveDoc('tags', { ...docs.tags, colors: { ...docs.tags?.colors, [t]: c } }); draw(); refresh(); };
+  const change = async (from, to) => {
+    const { [from]: color, ...colors } = docs.tags?.colors ?? {};
+    await saveDoc('notes', renameTag(docs.notes, from, to));
+    await saveDoc('tags', { ...docs.tags, colors: to && color && !colors[to] ? { ...colors, [to]: color } : colors });
+    if (filters.tag.delete(from)) { if (to) filters.tag.add(to); filtersChanged(); }
+    draw();
+  };
+  const failed = (e) => toast(e.message, { bad: true });
+  function row(t) {
+    const uses = Object.values(docs.notes ?? {}).filter((n) => n.tags?.includes(t)).length, name = line(t, { 'aria-label': `Name of ${t}` }), rename = () => { const to = name.value.trim(); if (!to || to.includes(',')) { name.value = t; return; } if (to !== t) change(t, to).catch(failed); };
+    name.onchange = rename;
+    name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } };
+    return el('div', { className: 'line tagline' }, el('span', { className: 'swatches', role: 'radiogroup', 'aria-label': `Colour of ${t}` }, PALETTE.map((c) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(colorOf(t) === c), 'aria-label': c, style: `background:var(--${c})`, onclick: () => setColor(t, c).catch(failed) }))), el('div', { className: 'grow' }, name), el('span', { className: 'dim small', textContent: many(uses) }),
+      btn('Show', () => { $('dialog').close(); clearFilters(); filters.tag.add(t); showTab('traffic'); filtersChanged(); }, { className: 'btn small' }), iconBtn('trash', `Remove the tag ${t} everywhere`, () => { const before = docs.notes, colors = docs.tags; return change(t).then(() => toast(`Tag “${t}” removed`, { undo: async () => { await saveDoc('notes', before); await saveDoc('tags', colors ?? {}); } })); }));
+  }
+  const draw = () => { const all = tagged(); box.replaceChildren(...(all.length ? all.map(row) : [el('p', { className: 'dim pad', textContent: 'No tags yet. Right-click a request and choose “Add note or tags”.' })])); };
+  draw();
+  openDialog('Tags', [el('p', { className: 'dim', textContent: 'Tags group requests. Renaming one to a name that exists joins the two. They cover every session of this workspace.' }), box], 'Done', () => {});
 }
 let focusTest;
 const STATIC = ['css', 'js', 'image', 'font', 'media'], TRACKERS = /(^|\.)(google-analytics|googletagmanager|doubleclick|app-measurement|firebaselogging(-pa)?|crashlytics(reports-pa)?|sentry|segment|mixpanel|amplitude|adjust|appsflyer|branch|clarity|hotjar|yektanet|metrix|adtrace)\.(com|net|io|ir|googleapis\.com|ms|app)$|firebaselogging.*googleapis\.com$|crashlytics.*googleapis\.com$/;
@@ -335,7 +398,7 @@ function contextItems() {
     done && (getBaseline() && getBaseline().id !== e.id ? { label: 'Compare with baseline', icon: 'split', run: () => compare(getBaseline(), e) } : { label: 'Set as baseline', icon: 'split', run: () => setBaseline(e) }), done && { label: 'Show repeated requests', icon: 'copy', disabled: !e.repeats, run: () => showOnly(e.repeats.ids, 'Repeated requests') }, '-',
     list.some((x) => x.kind === 'http') && { label: one ? 'Create bug report…' : `Create bug report from${word}…`, icon: 'alert', run: () => openReport(list) }, list.some((x) => x.kind === 'http') && { label: 'Replay requests…', icon: 'resend', run: () => openReplay(list) },
     one && { label: 'Show related logs', icon: 'terminal', run: () => relatedLogs(e) }, one && { label: 'Show logs before', icon: 'terminal', run: () => relatedLogs(e, 'before', 30) }, one && { label: 'Show logs after', icon: 'terminal', run: () => relatedLogs(e, 'after', 30) }, one && { label: 'Nearest screenshot', icon: 'view', run: () => nearestShot(e) }, '-',
-    http && { label: 'Generate code…', icon: 'code', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, one && { label: 'Open in new tab', icon: 'plus', run: () => inspectInTab(e) }, one && { label: 'Open in new window', icon: 'max', run: () => detach(e) }, one && { label: e.note || e.tags?.length ? 'Edit note and tags…' : 'Add note or tags…', icon: 'note', run: () => editNote(e) },
+    http && { label: 'Generate code…', icon: 'code', run: () => openGenerator(e) }, http && { label: 'Open in API Explorer', icon: 'tree', run: () => openEndpoint(e) }, one && { label: 'Open in new tab', icon: 'plus', run: () => inspectInTab(e) }, one && { label: 'Open beside', icon: 'split', run: () => openBeside(e) }, one && { label: 'Open in new window', icon: 'max', run: () => detach(e) }, one && { label: e.note || e.tags?.length ? 'Edit note and tags…' : 'Add note or tags…', icon: 'note', run: () => editNote(e) }, !one && { label: `Tag${word} requests…`, icon: 'note', run: () => tagMany(list) },
     ...exporters().map((x) => ({ label: x.name, icon: 'plug', run: async () => { const full = await Promise.all(list.slice(0, 1000).map((y) => x.permissions.length ? load(y) : y)), out = runExporter(x, full); saveFile(out.file, out.text, 'text/plain'); } })), ...contextActions().map((x) => ({ label: x.name, icon: 'plug', run: async () => copy(fill(x.entry.template, visibleTo(x, await load(e))), `${x.name}: copied`) })), '-',
     http && { label: 'Create mock rule', icon: 'mock', run: () => blockRule('mock', e) }, http && { label: 'Create rewrite rule', icon: 'rules', run: () => blockRule('transformResponse', e) }, http && { label: 'Pause matching requests', icon: 'pause', run: () => blockRule('breakBoth', e) }, http && '-',
     one && { label: 'Filter by host', icon: 'filter', run: add(`host:${quoted(e.host)}`) }, one && { label: 'Exclude host', icon: 'x', run: add(`-host:${quoted(e.host)}`) }, one && path && { label: 'Filter by path', icon: 'filter', run: add(`path:${quoted(path)}`) }, one && '-',
@@ -399,6 +462,7 @@ export function applyChanges(changed, removed) {
     grid.selected.delete(id);
     if (current()?.id === id) inspect();
   }
+  if (removed.length) keepBeside((id) => entries.has(id));
   for (const e of changed) {
     const before = store(e);
     if (!before) arrived++;
@@ -419,6 +483,7 @@ export function reset(list) {
   for (const e of list) store(e);
   for (const id of hidden) if (!entries.has(id)) hidden.delete(id);
   if (current() && !entries.has(current().id)) inspect();
+  keepBeside((id) => entries.has(id));
   sourcesChanged();
   refresh();
 }
@@ -429,8 +494,9 @@ export function initTraffic(options) {
   if (!QUICK[prefs.quick]) remember({ quick: 'all' });
   grid.node.append(jump, none);
   buildQuick();
-  $('requests').append(el('div', { className: 'toolbar', role: 'toolbar', 'aria-label': 'Traffic' }, dot, pauseButton, el('span', { className: 'sep' }), el('div', { className: 'search' }, icon('search'), search, el('div', { className: 'after' }, clearSearch, el('kbd', { textContent: 'Ctrl F' }))), el('span', { className: 'space' }), filterButton,
-    el('span', { className: 'sep last' }), iconBtn('trash', 'Clear traffic, keep pinned', clearTraffic, { className: 'danger', 'data-key': 'Ctrl+L' })), chipBox, quickBar, grid.node);
+  $('requests').append(el('div', { className: 'toolbar', role: 'toolbar', 'aria-label': 'Traffic' }, dot, pauseButton, treeButton, el('span', { className: 'sep' }), el('div', { className: 'search' }, icon('search'), search, el('div', { className: 'after' }, clearSearch, el('kbd', { textContent: 'Ctrl F' }))), el('span', { className: 'space' }), filterButton,
+    el('span', { className: 'sep last' }), iconBtn('trash', 'Clear traffic, keep pinned', clearTraffic, { className: 'danger', 'data-key': 'Ctrl+L' })), chipBox, quickBar, el('div', { className: 'listarea' }, tree, grid.node));
+  if (prefs.tree) toggleTree(true);
   initInspector({ onClose: focusList, onContent: (content) => report({ content }) });
   applyLayout();
   onDoc('notes', annotateAll);
