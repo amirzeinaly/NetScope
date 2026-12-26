@@ -1,3 +1,7 @@
+# NetScope 1.12.1
+
+- Fixed: in Traffic, the bar in the Time column was drawn over the time while the domain tree was open, since 1.9.0.
+
 # NetScope 1.12.0
 
 API Explorer:

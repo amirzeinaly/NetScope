@@ -1,6 +1,8 @@
-# Test report, 1.12.0
+# Test report, 1.12.1
 
 `npm test`: 112 tests, 112 passed.
+
+New in 1.12.1, in the page with imported requests of 13 ms to 65 minutes and live sockets: the Time column was measured at six widths, with the domain tree open and closed. No time was cut or under its bar. Not Tested: a Time column that the user made very narrow.
 
 New in 1.12.0, in the page with imported requests: baselines for all endpoints, the warning when later answers changed a type and lost a field, and its end after accepting them. Every action on an endpoint was opened, tools were hidden and shown, and the buttons of every page were checked for overlap. Not Tested: with thousands of endpoints.
 
