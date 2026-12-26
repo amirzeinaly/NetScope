@@ -12,6 +12,7 @@ import { openEndpoint } from './explorer.js';
 import { contextActions, exporters, fill, runExporter, visibleTo } from './extensions.js';
 import { showTab } from './shell.js';
 import { deviceList } from './devices.js';
+import { TRACKERS } from './services.js';
 import { buildTree, inPlace, labelOf, renameTag } from './tree.js';
 import { openReport } from './report.js';
 import { openReplay } from './replay.js';
@@ -337,7 +338,7 @@ export function manageTags() {
   openDialog('Tags', [el('p', { className: 'dim', textContent: 'Tags group requests. Renaming one to a name that exists joins the two. They cover every session of this workspace.' }), box], 'Done', () => {});
 }
 let focusTest;
-const STATIC = ['css', 'js', 'image', 'font', 'media'], TRACKERS = /(^|\.)(google-analytics|googletagmanager|doubleclick|app-measurement|firebaselogging(-pa)?|crashlytics(reports-pa)?|sentry|segment|mixpanel|amplitude|adjust|appsflyer|branch|clarity|hotjar|yektanet|metrix|adtrace)\.(com|net|io|ir|googleapis\.com|ms|app)$|firebaselogging.*googleapis\.com$|crashlytics.*googleapis\.com$/;
+const STATIC = ['css', 'js', 'image', 'font', 'media'];
 export function setFocus(name) {
   const p = docs.focus?.[name];
   focusTest = p && ((e) => (!p.hosts.length || p.hosts.some((h) => e.host === h || e.host.endsWith(`.${h}`))) && !(p.noStatic && STATIC.includes(e.category)) && !(p.noAnalytics && TRACKERS.test(e.host.split(':')[0])) && !(p.noTls && e.kind === 'tls'));

@@ -1,6 +1,8 @@
-# Test report, 1.11.1
+# Test report, 1.12.0
 
-`npm test`: 111 tests, 111 passed.
+`npm test`: 112 tests, 112 passed.
+
+New in 1.12.0, in the page with imported requests: baselines for all endpoints, the warning when later answers changed a type and lost a field, and its end after accepting them. Every action on an endpoint was opened, tools were hidden and shown, and the buttons of every page were checked for overlap. Not Tested: with thousands of endpoints.
 
 New in 1.11.0, on `emulator-5554` in the page: the screen came as video with 18 to 29 pictures a second while swiping. It went on while a recording ran and after that ended, and after pause, play and a change to pictures. Nothing was left running on the device after closing it. Rules were switched on and off. Not Tested: a real phone, a turned screen, the three-minute limit reached by itself.
 

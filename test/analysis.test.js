@@ -179,3 +179,15 @@ test('packs a report as a ZIP, and its HAR follows what the report may show', as
   assert.deepEqual(checkReports({ templates: { Mine: { title: 'T', evil: 1 } } }).templates.Mine, { title: 'T', severity: '', description: '', steps: '', expected: '', actual: '', notes: '' });
   assert.throws(() => checkReports({ templates: { ' ': {} } }), /name/);
 });
+
+test('tells an endpoint that changed, matches all its addresses, and knows the tools of an app', async () => {
+  const { diffEndpoint, learn, patternOf } = await import('../public/schema.js'), { isService } = await import('../public/services.js'), { compilePattern } = await import('../src/rules.js');
+  const shape = (...texts) => ({ request: learn([]), responses: { 200: learn(texts) } }), one = '{"id":1,"price":"1.5","side":"buy"}';
+  const found = diffEndpoint(shape(one, one, one), shape('{"id":1,"price":2}', '{"id":1,"price":2}', '{"id":1,"price":2}'));
+  assert.deepEqual(found.map((c) => [c.where, c.kind, c.path, c.level]).sort(), [['Response 200', 'Changed type', '$.price', 'Potentially breaking'], ['Response 200', 'Removed field', '$.side', 'Potentially breaking']]);
+  assert.deepEqual(diffEndpoint(shape(one), { request: learn([]), responses: { 500: learn(['{"error":1}']) } }), []);
+  const match = compilePattern(patternOf('api.x.com:8080', '/v1/coins/{id}/a.b'));
+  assert.deepEqual(['https://api.x.com:8080/v1/coins/BTC/a.b', 'http://api.x.com:8080/v1/coins/7/a.b?q=1', 'https://api.x.com:8080/v1/coins/7/8/a.b', 'https://api.x.com:8080/v1/coins/7/aXb', 'https://api.x.com:8080/v1/coins/7/a.b/c', 'https://apiXx.com:8080/v1/coins/7/a.b'].map(match), [true, true, false, false, false, false]);
+  assert.deepEqual(['sentry-office.bit.exchange', 'webengage-widgets.bit.exchange', 'firebase-settings.crashlytics.com', 'fcmregistrations.googleapis.com', 'connectivitycheck.gstatic.com', 'android-safebrowsing.google.com', 'o1.ingest.sentry.io:443'].map(isService), Array(7).fill(true));
+  assert.deepEqual(['api.shop.com', 'assets-pre.app.com', 'sentryx.com', 'google.com', 'localhost:3000'].map(isService), Array(5).fill(false));
+});

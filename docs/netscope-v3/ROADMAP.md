@@ -11,6 +11,7 @@
 
 ## Next, in this order
 
-1. Live server-sent events, and the history of a WebSocket that reconnects.
-2. Sending a bug report to GitHub, GitLab, Jira or Linear.
-3. HAR export without sensitive data.
+1. API Explorer: compare with an OpenAPI file, then WebSocket channels and GraphQL operations.
+2. Live server-sent events, and the history of a WebSocket that reconnects.
+3. Sending a bug report to GitHub, GitLab, Jira or Linear.
+4. HAR export without sensitive data.

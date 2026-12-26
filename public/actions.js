@@ -53,8 +53,9 @@ export async function editAndResend(e) {
 }
 // The body is stored decoded, so the original transfer headers no longer describe it.
 const TRANSFER = ['content-length', 'content-encoding', 'transfer-encoding', 'connection'];
-export async function blockRule(action, e) {
-  const rule = { action, method: e.kind === 'ws' ? '' : e.method, pattern: e.url.split('?')[0] };
+// `pattern` widens the rule from this one address, for example to every request of an endpoint.
+export async function blockRule(action, e, pattern) {
+  const rule = { action, method: e.kind === 'ws' ? '' : e.method, pattern: pattern ?? e.url.split('?')[0] };
   if (action === 'mock') {
     const { response } = await load(e), text = response?.size && !response.binary && !response.unavailable ? await bodyText(e, 'response', response) : '';
     Object.assign(rule, { status: e.status >= 200 ? e.status : 200, headers: Object.fromEntries(Object.entries(response?.headers ?? {}).filter(([k]) => !TRANSFER.includes(k.toLowerCase()))), body: pretty(text) });

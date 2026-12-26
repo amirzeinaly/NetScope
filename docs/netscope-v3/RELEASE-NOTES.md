@@ -1,3 +1,12 @@
+# NetScope 1.12.0
+
+API Explorer:
+
+- New: edit and send, mock, rewrite, generate code and compare the last two calls, right from an endpoint. Rules made here match every ID of the endpoint.
+- New: Watch saves a baseline for every endpoint shown. When later answers lose a field or change a type, NetScope says so and marks the endpoint, also while you are on another page. Answers changed by a rule are left out.
+- The tree shows calls, average time and errors, can be ordered by them, and follows new traffic. Hosts of tools such as Firebase and Sentry are hidden until you turn on Tools; any host can be hidden.
+- Changes compares only the calls after the baseline, so a field that is gone no longer hides behind older answers.
+
 # NetScope 1.11.1
 
 - New: the live screen of a device is a smooth video. Nothing has to be installed for it. Where it does not work, pictures take over, and they can still be chosen.

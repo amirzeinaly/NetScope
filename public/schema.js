@@ -12,6 +12,8 @@ export function checkTemplate(text) {
   if (!/^\/[^?#\s]*$/.test(t) || /\{[^}/]*$|\{\}|\{[^}]*\//.test(t)) throw new Error('Write the path like /users/{id}/orders');
   return t;
 }
+// A rule pattern for every request of an endpoint, whatever its IDs are.
+export const patternOf = (host, path) => `/^https?:\\/\\/${[host, ...path.split('/').slice(1).map((p) => /^\{.+\}$/.test(p) ? undefined : p)].map((p) => p === undefined ? '[^\\/?#]+' : p.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\/')}(?:[?#]|$)/`;
 export function pathParameters(pattern, path) { const b = path.split('/'); return Object.fromEntries(pattern.split('/').flatMap((p, i) => /^\{.+\}$/.test(p) ? [[p.slice(1, -1), b[i]]] : [])); }
 
 const MAX_EXAMPLES = 3, MAX_VALUES = 12, MAX_ITEMS = 2000;
@@ -67,6 +69,13 @@ export function diffShapes(before, after, { contract = false, ignore = [] } = {}
     if (news?.length) add('New enum value', path, a, b, 'Warning', news.join(', '));
   })(before, after, '$');
   return out;
+}
+
+export const LEVELS = ['Informational', 'Warning', 'Potentially breaking', 'Confirmed breaking'];
+// Request and answers of an endpoint at once. Only answers with the same status are compared.
+export function diffEndpoint(before, after, options) {
+  return [['Request', before.request, after.request], ...Object.keys({ ...before.responses, ...after.responses }).map((s) => [`Response ${s}`, before.responses[s], after.responses[s]])]
+    .flatMap(([where, a, b]) => a?.count && b?.count ? diffShapes(a, b, options).map((c) => ({ ...c, where })) : []);
 }
 
 export function toJsonSchema(shape, { title, draft = true } = {}) {
