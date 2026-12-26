@@ -1,6 +1,8 @@
-# Test report, 1.9.0
+# Test report, 1.10.0
 
-`npm test`: 108 tests, 108 passed.
+`npm test`: 110 tests, 110 passed.
+
+New in 1.10.0: a template was saved, used, deleted and brought back in the page. The ZIP was opened with Python and with Windows, and the HAR in it held none of the test secrets. Not Tested: a ZIP with a screenshot or logs from a device.
 
 New in 1.9.0, in the page with 60 imported requests: the domain tree and its filter, tagging several requests, renaming, colours, removing with undo, and a second request next to the first. Not Tested: the tree with 100,000 requests.
 

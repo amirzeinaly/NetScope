@@ -154,3 +154,28 @@ test('puts traffic in a tree of domains and finds the same requests again', asyn
   assert.deepEqual(renameTag(notes, 'old', 'bug'), { 1: { tags: ['bug'] }, 2: { tags: ['bug'] }, 3: { text: 'keep', tags: ['bug'] }, 4: { text: 'other' } });
   assert.deepEqual(Object.keys(renameTag(notes, 'old')), ['1', '3', '4']);
 });
+
+test('packs a report as a ZIP, and its HAR follows what the report may show', async () => {
+  const { checkReports, crc32, fillIn, trimHar, zip } = await import('../public/bundle.js'), { inflateRawSync } = await import('node:zlib');
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const files = [{ name: 'report.md', data: 'سلام '.repeat(500) }, { name: 'عکس.png', data: new Uint8Array([1, 2, 3]) }, { name: 'empty.txt', data: '' }], packed = Buffer.from(await (await zip(files)).arrayBuffer());
+  const end = packed.length - 22, seen = [];
+  assert.equal(packed.readUInt32LE(end), 0x06054b50);
+  for (let at = packed.readUInt32LE(end + 16); at < end;) {
+    const size = packed.readUInt32LE(at + 20), n = packed.readUInt16LE(at + 28), local = packed.readUInt32LE(at + 42), data = inflateRawSync(packed.subarray(local + 30 + n, local + 30 + n + size));
+    assert.deepEqual([packed.readUInt32LE(local), crc32(data), data.length], [0x04034b50, packed.readUInt32LE(at + 16), packed.readUInt32LE(at + 24)]);
+    seen.push({ name: packed.toString('utf8', at + 46, at + 46 + n), data });
+    at += 46 + n;
+  }
+  assert.deepEqual(seen.map((f) => [f.name, f.data.equals(Buffer.from(files.find((x) => x.name === f.name).data))]), files.map((f) => [f.name, true]));
+
+  const har = { log: { version: '1.2', entries: [{ timings: { wait: 5 }, request: { method: 'POST', url: 'https://a.test/x?token=abc123secret', headers: [{ name: 'Authorization', value: 'Bearer abc123secret' }], queryString: [{ name: 'token', value: 'abc123secret' }], postData: { mimeType: 'application/json', text: '{"password":"abc123secret","n":1}' } }, response: { status: 200, headers: [{ name: 'Set-Cookie', value: 'sid=abc123secret' }], redirectURL: '', content: { size: 9, text: 'YWJjMTIzc2VjcmV0', encoding: 'base64' } } }] } };
+  const all = ['timing', 'requestHeaders', 'requestBody', 'responseHeaders', 'responseBody'], safe = trimHar(har, { sections: all, redactor: createRedactor() }), text = JSON.stringify(safe);
+  assert.ok(!text.includes('abc123secret') && !text.includes('YWJj') && text.includes('Authorization') && /\\"n\\": ?1/.test(text), text);
+  assert.deepEqual(trimHar(har, { sections: all }), har);
+  const [bare] = trimHar(har, { sections: [] }).log.entries;
+  assert.deepEqual([bare.request.headers, bare.request.postData, bare.response.headers, bare.response.content.text, bare.timings.wait], [[], undefined, [], undefined, -1]);
+  assert.equal(fillIn('{{method}} {{ path }} took {{duration}}, {{other}} {{device}}', { method: 'GET', path: '/a' }), 'GET /a took N/A, {{other}} N/A');
+  assert.deepEqual(checkReports({ templates: { Mine: { title: 'T', evil: 1 } } }).templates.Mine, { title: 'T', severity: '', description: '', steps: '', expected: '', actual: '', notes: '' });
+  assert.throws(() => checkReports({ templates: { ' ': {} } }), /name/);
+});

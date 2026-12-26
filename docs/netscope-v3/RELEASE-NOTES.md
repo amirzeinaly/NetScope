@@ -1,3 +1,9 @@
+# NetScope 1.10.0
+
+- New: a bug report can be saved as one ZIP with the report as Markdown, HTML and JSON, the requests as HAR, the logs and the screenshot. The HAR follows the same choices as the report and hides sensitive data too.
+- New: save the texts of a report as your own template. Places such as `{{status}}` and `{{path}}` are filled in from the request. Your last template is chosen next time.
+- Fixed: extensions that ask for a version newer than 1.3.0 were refused.
+
 # NetScope 1.9.0
 
 - New: the Domains button above the list shows the traffic as a tree of domains, hosts and paths, with counts and failures. Click a branch to see only its requests.

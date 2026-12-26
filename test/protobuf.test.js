@@ -73,7 +73,8 @@ test('captures a gRPC call over TLS, and passes its trailers on', async (t) => {
     stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '7', 'grpc-message': 'no' }));
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
-  const proxy = await createProxy({ ca, port: undefined, upstreamCAs: [{ cert: own.cert }], sourceOf: () => undefined, onEvent: () => {} });
+  // Ports of its own: test files run at the same time, and two servers can end up on one port.
+  const proxy = await createProxy({ ca, port: { startPort: 21000, endPort: 21999 }, upstreamCAs: [{ cert: own.cert }], sourceOf: () => undefined, onEvent: () => {} });
   const host = `localhost:${site.address().port}`, socket = net.connect(proxy.port, '127.0.0.1');
   t.after(async () => { socket.destroy(); site.close(); await proxy.stop(); });
   socket.write(`CONNECT ${host} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);

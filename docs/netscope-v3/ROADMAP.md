@@ -11,5 +11,4 @@
 
 ## Next, in this order
 
-1. Bug reports as ZIP and own templates.
-2. Smoother live screen, with scrcpy where it is installed.
+1. Smoother live screen, with scrcpy where it is installed.

@@ -18,7 +18,8 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'netscope-rules-'));
   server = http.createServer(async (req, res) => { const body = Buffer.concat(await Array.fromAsync(req)).toString(); res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ url: req.url, body, balance: 5, list: [1, 2] })); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  proxy = await createProxy({ ca: await loadCA(dir), port: undefined, onEvent: (e) => events.push(e) });
+  // Ports of its own: test files run at the same time, and two servers can end up on one port.
+  proxy = await createProxy({ ca: await loadCA(dir), port: { startPort: 22000, endPort: 22999 }, onEvent: (e) => events.push(e) });
 });
 after(async () => { await proxy.stop(); server.close(); rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => { proxy.setRules([]); proxy.setSimulation(); });

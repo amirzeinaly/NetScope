@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as c from '../public/convert.js';
@@ -55,4 +56,9 @@ test('extensions are data: checked, limited and only given what they ask for', (
   assert.throws(() => checkManifest({ ...EXAMPLES[0], permissions: ['files'] }), /permissions/);
   assert.equal(runAnalysis({ ...x, entry: { type: 'analysis', when: { field: 'duration', above: 1000 }, message: 'Slow: {{path}}' } }, [entry])[0].text, 'Slow: /x');
   assert.equal(runDecoder({ ...x, entry: { type: 'decoder', encoding: 'hex' } }, '6869'), 'hi');
+});
+
+test('extensions are checked against the version of this app', async () => {
+  const { APP } = await import('../public/extensions.js'), { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(APP.join('.'), version);
 });

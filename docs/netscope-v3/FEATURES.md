@@ -28,7 +28,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 17 | HTTP/2 stream IDs, HTTP/3 | Blocked | mockttp does not report stream IDs and does not support HTTP/3 |
 | 18 | Environments, variables, secrets | In Progress | Autocomplete only in the address of Send |
 | 19 | MCP server, 19 tools | Tested | HTTP on loopback. No stdio |
-| 20 | Bug reports: Markdown, HTML, JSON, PDF by print | In Progress | ZIP, own templates, GitHub, GitLab, Jira and Linear |
+| 20 | Bug reports: Markdown, HTML, JSON, ZIP with a HAR, PDF by print, own templates | In Progress | Sending to GitHub, GitLab, Jira and Linear |
 | 21 | Data tools, JSONPath, table view, hints | In Progress | Breadcrumb, expand to level, QR code |
 | 22 | Notes, tags with colours and renaming, domain tree, saved searches, focus, tabs, two requests side by side, own window | Tested | Bookmark groups are tags: tag the requests and choose Show |
 | 23 | Workspaces, export and import in one file | Tested | |
