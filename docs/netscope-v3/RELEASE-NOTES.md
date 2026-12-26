@@ -1,3 +1,8 @@
+# NetScope 1.6.0
+
+- New: drag a rule by its handle to change the order or move it to another group. With the handle focused, the arrow keys do the same inside the group.
+- New: the rule editor shows what a rule would do to the selected request, with every change and the resulting body, and follows while you type. Nothing is sent. Secrets stay as their `{{name}}`.
+
 # NetScope 1.5.0
 
 - New: a workspace can be exported to one `.netscope-workspace` file and imported on another computer, with or without its sessions. Sensitive data is hidden unless you turn that off. Secret values and MCP access never leave.

@@ -135,6 +135,7 @@ const api = {
   'GET /api/mcp': () => ({ settings: mcp.settings(), tools: mcp.names, url: `${address}/mcp`, token: spaces.token(), log: mcp.log() }),
   'POST /api/mcp/token': () => spaces.newToken(),
   'GET /api/rules/state': () => proxy.ruleState(),
+  'POST /api/rules/preview': async ({ rule, id }) => { await spaces.restore(id); return proxy.previewRule(rule, id, spaces.fillPlain); },
   'POST /api/rules/reset': ({ id }) => proxy.resetRule(id),
   'POST /api/doc': ({ key, value }) => spaces.setDoc(key, value),
   'GET /api/sessions': () => spaces.sessions(),

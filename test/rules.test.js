@@ -8,6 +8,7 @@ import { checkCondition, evaluate, explain } from '../public/conditions.js';
 import { loadCA } from '../src/ca.js';
 import { createProxy } from '../src/proxy.js';
 import { checkRules } from '../src/rules.js';
+import { moveRule } from '../public/order.js';
 import { checkScenario, nextStep } from '../src/scenario.js';
 import { checkSimulation, createSimulation, PROFILES } from '../src/simulate.js';
 
@@ -93,4 +94,14 @@ test('speeds and rates are what the profile says', () => {
   assert.equal(createSimulation({ active: 'gone' }), undefined);
   assert.throws(() => checkSimulation({ profiles: { a: { name: 'x', failRate: 101 } } }), /between 0 and 100/);
   assert.ok(Object.values(PROFILES).every((p) => p.name));
+});
+
+test('moves a rule inside its group, to another group and past the end', () => {
+  const all = [['a', ''], ['b', ''], ['c', ''], ['d', 'G'], ['e', 'G']].map(([id, group]) => ({ id, group })), ids = (l) => l.map((r) => r.id + r.group).join(' ');
+  assert.equal(ids(moveRule(all, 'a', '', 2)), 'b c a dG eG');
+  assert.equal(ids(moveRule(all, 'c', '', 0)), 'c a b dG eG');
+  assert.equal(ids(moveRule(all, 'b', 'G', 1)), 'a c dG bG eG');
+  assert.equal(ids(moveRule(all, 'e', '', 3)), 'a b c e dG');
+  assert.equal(moveRule(all, 'gone', '', 0), all);
+  assert.equal(ids(all), 'a b c dG eG');
 });

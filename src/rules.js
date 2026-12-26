@@ -110,3 +110,10 @@ export function transform(rule, headers, text) {
   }
   return change;
 }
+
+export const fillHeaders = (headers, expand) => Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => expand(x)) : expand(v)]));
+// All that a rewrite rule changes in a message, which earlier rules may have changed already.
+export function rewrite(rule, { url, headers, body }, expand) {
+  const change = transform({ ...rule, setHeaders: fillHeaders(rule.setHeaders, expand), replace: expand(rule.replace) }, headers, body);
+  return Object.assign(change, rule.edits && applyEdits(rule.edits, { url, body: change.body ?? body }));
+}

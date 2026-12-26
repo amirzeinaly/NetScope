@@ -134,8 +134,11 @@ export async function createWorkspaces({ dataDir, proxy, broadcast }) {
     return resolve(text, { ...plain, ...own });
   }
 
+  // For the page: secrets stay as their {{name}}.
+  const fillPlain = (text) => resolve(text, layers(docs.environments, globals()));
+
   return {
-    expand, state, detail, restore, temp, redaction, openSession, newSession, switchTo,
+    expand, fillPlain, state, detail, restore, temp, redaction, openSession, newSession, switchTo,
     token: () => registry.mcpToken,
     newToken() { registry.mcpToken = randomBytes(24).toString('base64url'); saveRegistry(); return { token: registry.mcpToken }; },
     adb: () => registry.adb ?? '',

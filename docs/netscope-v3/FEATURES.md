@@ -12,7 +12,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 6 | Live device screen: docked, floating, full screen | In Progress | Pictures through `screencap`, about 2 to 6 a second. No scrcpy, no quality setting |
 | 7 | Logcat and related logs | Tested | |
 | 8 | Network simulation | Tested | Works on whole requests and answers. Real packet loss is Blocked: a proxy cannot do it |
-| 9 | Rule builder: nested conditions, JSON edits, limit, log, conflicts, test | In Progress | Drag and drop order (up/down buttons instead), preview of the changed body |
+| 9 | Rule builder: nested conditions, JSON edits, limit, log, conflicts, test | Tested | The preview does not cover WebSocket rules |
 | 10 | Scenarios with 9 templates | Tested | Export and import go through rules |
 | 11 | Code generator, 26 outputs | Tested | Kotlin was compiled; JS, TS, JSON and Python were parsed. PHP and Go: Not Tested, no compiler here |
 | 12 | API Explorer with 5 exports | Tested | |

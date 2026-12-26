@@ -1,6 +1,8 @@
-# Test report, 1.5.0
+# Test report, 1.6.0
 
-`npm test`: 104 tests, 104 passed.
+`npm test`: 106 tests, 106 passed.
+
+New in 1.6.0: rules were dragged with the mouse inside a group and into another one, moved with the arrow keys and a drag was cancelled with Esc. One test compares the preview of a rewrite with what the running rule then answers. Not Tested: touch, a list longer than the window, the light theme.
 
 New in 1.5.0: a workspace was exported and imported through the running server, with and without hiding sensitive data, and its rules, environments, notes and sessions were compared. The dialogs were looked at in the dark theme. Not Tested: very large workspaces, the light theme.
 

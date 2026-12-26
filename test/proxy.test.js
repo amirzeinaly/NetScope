@@ -587,3 +587,23 @@ test('android certificate name matches openssl', (t) => {
   }
   assert.equal(androidCertName(ca.cert), `${String(out).trim()}.0`);
 });
+
+test('previews a rule as it would really run, without sending or changing anything', async () => {
+  await send('/wallet?coin=btc', { method: 'POST', body: '{"a":1}' });
+  const [{ id }] = proxy.list(), fill = (t) => String(t ?? '').replace('{{plain}}', 'P'), before = JSON.stringify(proxy.detail(id));
+  const look = (r) => proxy.previewRule({ id: '1', enabled: false, pattern: '/wallet', ...r }, id, fill);
+  const change = { action: 'transformResponse', edits: [{ type: 'jsonSet', name: '$.length', value: '12345678901234567890' }, { type: 'setStatus', value: '201' }], find: 'POST', replace: '{{plain}}-{{secret}}', setHeaders: { 'x-new': '{{plain}}' }, removeHeaders: ['x-up'] };
+  const seen = await look(change);
+  assert.deepEqual([seen.matches, seen.part, seen.edited, seen.after.status, seen.after.headers['x-new'], seen.after.headers['x-up'], proxy.list().length], [true, 'response', false, 201, 'P', undefined, 1]);
+  assert.match(seen.after.body, /"method":"P-\{\{secret\}\}".*"length":12345678901234567890/);
+  assert.equal(JSON.stringify(proxy.detail(id)), before);
+  proxy.setRules([rule({ pattern: '/wallet', ...change, replace: 'P-{{secret}}', setHeaders: { 'x-new': 'P' } })]);
+  const real = await send('/wallet?coin=btc', { method: 'POST', body: '{"a":1}' });
+  assert.deepEqual([real.status, real.text, real.headers['x-new']], [201, seen.after.body, 'P']);
+  assert.match((await look({ action: 'transformRequest', edits: [{ type: 'setQuery', name: 'coin', value: 'eth' }] })).after.url, /coin=eth$/);
+  assert.equal((await look({ action: 'redirect', target: 'http://a.test:1' })).after.url, 'http://a.test:1/wallet?coin=btc');
+  assert.deepEqual((await look({ pattern: '/other', action: 'mock', status: 404, body: '{{plain}}' })).after.body, 'P');
+  assert.equal((await look({ pattern: '/other', action: 'mock', body: '' })).matches, false);
+  await assert.rejects(look({ action: 'close' }), /changes no content/);
+  await assert.rejects(look({ action: 'transformResponse', edits: [{ type: 'jsonSet', name: '$.a', value: 'oops' }] }), /as JSON/);
+});

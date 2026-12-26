@@ -10,7 +10,7 @@ import { getLocal } from 'mockttp';
 import { fromHar, harChunks, toHar } from './har.js';
 import { fingerprint, isDataRequest, phasesOf } from './describe.js';
 import { checkNetwork, networkOptions } from './network.js';
-import { applyEdits, compileRule, transform } from './rules.js';
+import { checkRules, compileRule, fillHeaders, rewrite, transform } from './rules.js';
 import { evaluate } from '../public/conditions.js';
 import { nextStep } from './scenario.js';
 import { createSimulation } from './simulate.js';
@@ -185,11 +185,10 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
   const textOf = (body) => (body && isUtf8(body) ? body.toString() : '');
   const breaks = (entry, ...actions) => entry.rules.some((r) => actions.includes(r.action));
 
-  const filled = (headers) => Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => expand(x)) : expand(v)]));
+  const filled = (headers) => fillHeaders(headers, expand);
   function transformAll(entry, action, msg, edit) {
     for (const rule of entry.rules.filter((r) => r.action === action)) {
-      Object.assign(edit, transform({ ...rule, setHeaders: filled(rule.setHeaders), replace: expand(rule.replace) }, edit.headers ?? shown(msg.headers), edit.body ?? textOf(msg.body)));
-      if (rule.edits) Object.assign(edit, applyEdits(rule.edits, { url: edit.url ?? entry.url, body: edit.body ?? textOf(msg.body) }));
+      Object.assign(edit, rewrite(rule, { url: edit.url ?? entry.url, headers: edit.headers ?? shown(msg.headers), body: edit.body ?? textOf(msg.body) }, expand));
     }
   }
   // Shows the edited message in the UI, both while it is held and afterwards.
@@ -556,6 +555,25 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     setSimulation(settings) { simulation = settings && createSimulation(settings); },
     ruleState: () => ({ hits: Object.fromEntries(hits), steps: Object.fromEntries([...positions].map(([k, v]) => [k, v])), log: ruleLog }),
     resetRule(id) { hits.delete(id); for (const k of [...positions.keys()]) if (k.split(' ')[0] === id) positions.delete(k); onEvent({ type: 'ruleStep', id, step: undefined, done: false }); },
+    // What a rule would make of a captured request. Nothing is sent, and the request stays as it was.
+    async previewRule(input, id, fill) {
+      const e = entries.get(id);
+      if (e?.kind !== 'http') throw new Error('Select a request in Traffic first');
+      const [checked] = checkRules([{ ...input, enabled: true }]), rule = compileRule(checked), part = ['transformRequest', 'redirect'].includes(rule.action) ? 'request' : 'response', msg = e[part], body = textOf(msg?.body);
+      if (part === 'response' && rule.action === 'transformResponse' && !msg) throw new Error('This request has no response yet');
+      const req = { method: e.method, url: e.url, headers: shown(e.request.headers), sourceName: sourceName(e.source) }, text = textOf(e.request.body);
+      const matches = rule.matches(req) && (!rule.matchesBody || rule.matchesBody(text, req)) && (!rule.late || evaluate(rule.when, { ...req, source: req.sourceName, body: text, status: e.status, resHeaders: e.response?.headers, resBody: textOf(e.response?.body) }, { answered: true }) === true);
+      const before = { url: e.url, status: part === 'response' ? e.status : undefined, headers: msg ? shown(msg.headers) : {}, body }, answer = (a, content) => ({ url: e.url, status: a.status, headers: fillHeaders(a.headers, fill), body: content });
+      const out = { part, matches: !!matches, edited: !!(e.edited || e.mocked), unreadable: !!msg?.size && !body, before };
+      if (rule.action === 'redirect') { const { pathname, search } = new URL(e.url); return { ...out, after: { ...before, url: rule.target + pathname + search } }; }
+      if (rule.action === 'mock') {
+        const file = rule.file && await readFile(rule.file).catch((x) => { throw new Error(`The mock file could not be read: ${x.message}`); });
+        return { ...out, unreadable: !!file?.length && !isUtf8(file), after: answer(rule, file ? textOf(file) : fill(rule.body)) };
+      }
+      if (rule.action === 'scenario') { const [step] = rule.scenario.steps; if (step.kind !== 'answer') throw new Error('The first step of this scenario does not answer'); return { ...out, unreadable: false, after: answer(step, fill(step.body)) }; }
+      if (!rule.action.startsWith('transform')) throw new Error('This action changes no content');
+      return { ...out, after: { ...before, ...rewrite(rule, before, fill) } };
+    },
     setRules(next) {
       rules = next.map(compileRule);
     },
