@@ -1,6 +1,6 @@
 # Progress
 
-Last update: 2026-12-26, version 1.13.0. Statuses are in FEATURES.md, the order of what is left in ROADMAP.md.
+Last update: 2026-12-26, version 1.13.1. Statuses are in FEATURES.md, the order of what is left in ROADMAP.md.
 
 To go on: run `npm test`, read ARCHITECTURE.md, take the first open point of ROADMAP.md.
 

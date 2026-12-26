@@ -1,3 +1,7 @@
+# NetScope 1.13.1
+
+- Fixed: `Ctrl+F` (`⌘F` on a Mac) opened Search everything instead of the search in Traffic, and `Ctrl+Shift+F` did nothing. If you had chosen your own shortcut for Focus search, choose it again.
+
 # NetScope 1.13.0
 
 - New: NetScope for macOS on Apple Silicon, as a DMG. It is built from the same code as the Windows version.

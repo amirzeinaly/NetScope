@@ -1,6 +1,8 @@
-# Test report, 1.13.0
+# Test report, 1.13.1
 
-`npm test` on macOS: 112 tests, 111 passed, 1 skipped (no `python` command). Java was not checked, as `JAVA_HOME` was not set.
+`npm test` on macOS: 113 tests, 112 passed, 1 skipped (no `python` command). Java was not checked, as `JAVA_HOME` was not set.
+
+New in 1.13.1, in the page on macOS: `⌘F` went from Devices to the search in Traffic, and `⌘⇧F` opened Search everything. Not tested: the same keys on Windows.
 
 New in 1.13.0, in the packaged Mac app on Apple Silicon: requests of curl, Git and Brave were captured, the terminal script passed its variables on, adb was found, ⌘ shortcuts worked, and the app stopped cleanly. Not tested: the position of the window buttons by eye, Intel Macs, and the Windows build of this version on Windows.
 

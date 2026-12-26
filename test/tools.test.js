@@ -62,3 +62,11 @@ test('extensions are checked against the version of this app', async () => {
   const { APP } = await import('../public/extensions.js'), { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(APP.join('.'), version);
 });
+
+test('every command has an id of its own, as shortcuts are kept by id', async () => {
+  // Read as text: these modules need a page.
+  const read = (name) => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
+  const pages = /export const PAGES = \{([\s\S]*?)\n\};/.exec(await read('shell.js'))[1], ids = [...pages.matchAll(/(\w+): \['/g), ...(await read('commands.js')).matchAll(/command\('([^']+)'/g)].map((m) => m[1]);
+  assert.ok(ids.includes('traffic') && ids.includes('resend'));
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+});
