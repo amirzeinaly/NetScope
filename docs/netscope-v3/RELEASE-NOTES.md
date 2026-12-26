@@ -1,3 +1,9 @@
+# NetScope 1.13.0
+
+- New: NetScope for macOS on Apple Silicon, as a DMG. It is built from the same code as the Windows version.
+- On a Mac, Open terminal opens Terminal with the capture settings, adb installed with Homebrew is found, and shortcuts are shown with ⌘.
+- The Mac app is not notarized by Apple: on the first start, allow it under System Settings, Privacy & Security, Open Anyway.
+
 # NetScope 1.12.1
 
 - Fixed: in Traffic, the bar in the Time column was drawn over the time while the domain tree was open, since 1.9.0.

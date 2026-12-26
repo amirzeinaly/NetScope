@@ -12,7 +12,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { generateCACertificate, getLocal } from 'mockttp';
 import { WebSocket, WebSocketServer } from 'ws';
 import { androidCertName } from '../src/ca.js';
-import { bashCommand, createComputer, dockerOptions, environment, powershellCommand } from '../src/computer.js';
+import { bashCommand, createComputer, dockerOptions, environment, powershellCommand, terminalScript } from '../src/computer.js';
 import { hasCert, parsePackages, readState } from '../src/android.js';
 import { applyFirewall } from '../src/firewall.js';
 import { answerDns, createPorts, createTunnel } from '../src/ports.js';
@@ -393,7 +393,7 @@ test('trusts an extra CA and presents a client certificate', async (t) => {
   const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore', cwd: dir, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
   try {
     openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'k.pem', '-out', 'c.pem', '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost');
-    openssl('pkcs12', '-export', '-inkey', 'k.pem', '-in', 'c.pem', '-out', 'c.p12', '-passout', 'pass:pw');
+    openssl('pkcs12', '-export', '-inkey', 'k.pem', '-in', 'c.pem', '-out', 'c.p12', '-certpbe', 'PBE-SHA1-3DES', '-passout', 'pass:pw');
   } catch {
     return t.skip('openssl not available');
   }
@@ -503,6 +503,7 @@ test('quotes shell commands, and never mounts the private key into containers', 
   assert.ok(powershellCommand(env).includes("$env:NODE_EXTRA_CA_CERTS = 'C:\\it''s\\ca.pem'"));
   assert.ok(!powershellCommand(env).includes('$env:http_proxy'));
   assert.ok(bashCommand(env).includes("NODE_EXTRA_CA_CERTS='C:\\it'\\''s\\ca.pem'"));
+  assert.ok(terminalScript({ HTTP_PROXY: "it's" }).startsWith("#!/bin/bash\nexport HTTP_PROXY='it'\\''s'\n"));
   const mounts = dockerOptions({ port: 1, dataDir: '/d' }).match(/-v "[^"]*"/g);
   assert.equal(mounts.length, 3);
   assert.ok(mounts.every((m) => /(ca\.pem|bundle\.pem|truststore\.jks):ro"$/.test(m)));

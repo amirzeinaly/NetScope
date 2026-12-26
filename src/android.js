@@ -15,7 +15,7 @@ export function findAdb() {
   if (chosen) return chosen;
   const { ADB, PATH = '', ANDROID_HOME, ANDROID_SDK_ROOT, LOCALAPPDATA = '' } = process.env;
   const sdks = [ANDROID_HOME, ANDROID_SDK_ROOT, join(LOCALAPPDATA, 'Android', 'Sdk'), join(homedir(), 'Library', 'Android', 'sdk'), join(homedir(), 'Android', 'Sdk')];
-  const folders = [...PATH.split(delimiter), ...sdks.filter(Boolean).map((sdk) => join(sdk, 'platform-tools'))].filter(Boolean);
+  const folders = [...PATH.split(delimiter), ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []), ...sdks.filter(Boolean).map((sdk) => join(sdk, 'platform-tools'))].filter(Boolean);
   return ADB || folders.map((dir) => join(dir, process.platform === 'win32' ? 'adb.exe' : 'adb')).find((file) => existsSync(file)) || 'adb';
 }
 const SYSTEM = '/system/etc/security/cacerts';

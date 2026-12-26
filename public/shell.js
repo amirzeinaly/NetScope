@@ -1,5 +1,5 @@
 // The frame around every page: title bar, sidebar, theme and status bar.
-import { $, copy, el, icon, menu, number, store, toast } from './ui.js';
+import { $, copy, el, icon, MAC, menu, number, store, toast } from './ui.js';
 import { prefs, remember } from './lib.js';
 
 export const PAGES = {
@@ -106,7 +106,7 @@ export function initShell({ sources, palette, shown, workspaces, ...status }) {
   openSources = sources;
   Object.assign(onShow, shown);
   Object.assign(handlers, status);
-  $('title').append(el('div', { className: 'left' }, el('span', { className: 'brand' }, logo(), 'NetScope'), el('span', { className: 'sep' }), pageButton, workspaceButton), sourceButton, el('div', { className: 'right' }, el('button', { type: 'button', className: 'palette-key', 'data-tip': 'Commands', onclick: palette }, icon('command'), 'Ctrl K')));
+  $('title').append(el('div', { className: 'left' }, el('span', { className: 'brand' }, logo(), 'NetScope'), el('span', { className: 'sep' }), pageButton, workspaceButton), sourceButton, el('div', { className: 'right' }, el('button', { type: 'button', className: 'palette-key', 'data-tip': 'Commands', onclick: palette }, icon('command'), MAC ? 'K' : 'Ctrl K')));
   const { settings, mcp, ...pages } = nav;
   $('side').append(...Object.entries(pages).filter(([id]) => !ASIDE.includes(id)).map(([, b]) => b), mcp, themeButton, settings);
   mcp.classList.add('push');

@@ -10,7 +10,13 @@ Open http://127.0.0.1:45456, go to **Devices** and pick what to capture. Needs N
 
 ## Desktop app
 
-`npm run dist` builds `dist/NetScope-<version>-portable.exe`, a single file that needs no installation or Node. It unpacks itself on every start, which takes some seconds; `dist/win-unpacked/NetScope.exe` with its folder starts faster. Both still need `adb` for Android. Their certificate, rules and settings live in `%APPDATA%\NetScope\data`, apart from those of `npm start`, and only one of the two can run at a time.
+Windows and macOS are built from the same code.
+
+**macOS:** `npm run dist:mac`, on a Mac, builds `dist/NetScope-<version>-arm64.dmg` for Apple Silicon. Open it and drag NetScope to Applications. It is not notarized by Apple, so on another Mac the first start is blocked: allow it under System Settings, Privacy & Security, Open Anyway. Data lives in `~/Library/Application Support/NetScope/data`. In the shortcuts below, `Ctrl` is `Cmd`.
+
+**Windows:** `npm run dist` builds `dist/NetScope-<version>-portable.exe`, a single file that needs no installation or Node. It unpacks itself on every start, which takes some seconds; `dist/win-unpacked/NetScope.exe` with its folder starts faster. Both still need `adb` for Android, as does the Mac app. Their certificate, rules and settings live in `%APPDATA%\NetScope\data`, apart from those of `npm start`, and only one of the two can run at a time.
+
+On an Apple Silicon Mac the portable file needs Rosetta, because NSIS is an Intel program. Without it, `npx electron-builder --win zip --x64` builds a ZIP with the same app: unpack it and start `NetScope.exe`.
 
 If the build hangs while downloading NSIS, unpack `nsis-3.0.4.1.7z` and `nsis-resources-3.4.1.7z` from electron-builder-binaries yourself and point `ELECTRON_BUILDER_NSIS_DIR` and `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` at them.
 
@@ -43,7 +49,7 @@ Compare, Insights, API Explorer, scenarios, network simulation, sessions, enviro
 - Traffic is saved in the data folder, login tokens included, so a session survives a crash. Sessions, Storage turns this off or limits it. Nothing is deleted without telling you.
 - **Certificate:** on a rooted device or an emulator without Play Store, the CA is installed as a system certificate until reboot. On other devices, install `Download/netscope-ca.crt` by hand; only apps that trust user certificates can then be read.
 - **Browsers** open with their own profile in `data/`, so your normal browser is untouched. Firefox is not supported: it keeps its own certificate store.
-- **Terminals** work through environment variables. PowerShell's `Invoke-WebRequest` and other .NET or Windows-native tools use the Windows certificate store and are not captured; use `curl.exe`. Java apps must use the default proxy settings, as OkHttp and HttpURLConnection do; a JVM that is already running can't be captured.
+- **Terminals** work through environment variables. PowerShell's `Invoke-WebRequest` and other .NET or Windows-native tools use the Windows certificate store and are not captured; use `curl.exe`. On a Mac, the Python that comes with Apple's developer tools ignores `SSL_CERT_FILE`, so its `urllib` rejects the certificate. Java apps must use the default proxy settings, as OkHttp and HttpURLConnection do; a JVM that is already running can't be captured.
 - **Docker** options work with Docker Desktop. On a plain Linux engine, containers can't reach a proxy that only listens on 127.0.0.1.
 - **Apps that ignore the system proxy**, such as WebSockets opened with Ktor CIO, are caught on rooted devices and emulators: firewall rules send their connections on ports 80 and 443 to NetScope. On an emulator this computer also answers name lookups while it is connected, so that names of a company network work. Without root, choose your apps: the helper app then takes their connections through a VPN.
 - **Choosing apps:** with root, those rules send only the chosen apps to NetScope. HTTP/3 and IPv6 web traffic of those apps is refused so they fall back. Without root, a helper app (`companion/`) does it with Android's VPN feature: it gives those apps a proxy and hands direct connections on ports 80 and 443 to NetScope. Other connections of those apps go on to where they were meant to. HTTP/3 is refused and IPv6 is off for them, so they fall back. It replaces any other VPN.

@@ -2,7 +2,7 @@ import { check, pick as select } from './kit.js';
 import { docs, onDoc, saveDoc } from './docs.js';
 import { checkManifest, configure, errors, install, installed, setEnabled, uninstall } from './extensions.js';
 import { createRedactor, KINDS, REDACTION } from './redact.js';
-import { $, btn, el, icon, iconBtn, toast } from './ui.js';
+import { $, btn, el, icon, iconBtn, keyLabel, toast } from './ui.js';
 import { area, call, field, forgetPreferences, line, openDialog, pickJson, prefs } from './lib.js';
 import { COMMANDS, nameOf, OTHER_KEYS, resetKeys, setKey } from './commands.js';
 import { setTheme, theme, toggleSidebar } from './shell.js';
@@ -58,8 +58,8 @@ export function drawAppearance() {
 }
 const shortcuts = el('div', { className: 'form' });
 function drawShortcuts() {
-  const ask = (c) => { const b = el('button', { type: 'button', className: 'btn small', textContent: c.key ?? 'None', 'aria-label': `${c.title}: ${c.key ?? 'none'}`, onclick: () => { b.textContent = 'Press keys…'; }, onblur: drawShortcuts, onkeydown: (e) => { if (e.key === 'Tab') return; e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; if (e.key === 'Escape') return drawShortcuts(); try { setKey(c.id, e.key === 'Backspace' ? '' : nameOf(e)); toast('Shortcut changed'); } catch (err) { toast(err.message, { bad: true }); } drawShortcuts(); } }); return b; };
-  shortcuts.replaceChildren(el('dl', { className: 'facts keys' }, [...COMMANDS].map((c) => [el('dt', {}, ask(c)), el('dd', { textContent: c.title })]), Object.entries(OTHER_KEYS).map(([key, text]) => [el('dt', {}, el('kbd', { textContent: key })), el('dd', { textContent: `${text} (fixed)` })])), el('div', {}, btn('Reset all shortcuts', () => { resetKeys(); drawShortcuts(); toast('Shortcuts reset'); })));
+  const ask = (c) => { const b = el('button', { type: 'button', className: 'btn small', textContent: keyLabel(c.key ?? 'None'), 'aria-label': `${c.title}: ${keyLabel(c.key ?? 'none')}`, onclick: () => { b.textContent = 'Press keys…'; }, onblur: drawShortcuts, onkeydown: (e) => { if (e.key === 'Tab') return; e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; if (e.key === 'Escape') return drawShortcuts(); try { setKey(c.id, e.key === 'Backspace' ? '' : nameOf(e)); toast('Shortcut changed'); } catch (err) { toast(err.message, { bad: true }); } drawShortcuts(); } }); return b; };
+  shortcuts.replaceChildren(el('dl', { className: 'facts keys' }, [...COMMANDS].map((c) => [el('dt', {}, ask(c)), el('dd', { textContent: c.title })]), Object.entries(OTHER_KEYS).map(([key, text]) => [el('dt', {}, el('kbd', { textContent: keyLabel(key) })), el('dd', { textContent: `${text} (fixed)` })])), el('div', {}, btn('Reset all shortcuts', () => { resetKeys(); drawShortcuts(); toast('Shortcuts reset'); })));
 }
 const privacy = el('div', { className: 'form' }), extensionList = el('div', { className: 'form' });
 function drawPrivacy() {

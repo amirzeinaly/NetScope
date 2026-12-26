@@ -1,5 +1,5 @@
 // The Compare page: two requests side by side, or as one list.
-import { $, btn, copy, el, icon, iconBtn, menu, number, toast } from './ui.js';
+import { $, btn, copy, el, icon, iconBtn, keyLabel, menu, number, toast } from './ui.js';
 import { call, prefs, remember, saveFile } from './lib.js';
 import { bodyText, load } from './actions.js';
 import { check, dateTime, empty, head, loading, plural, tabs } from './kit.js';
@@ -77,7 +77,7 @@ function ignoreDialog() {
 const describe = (e, name) => el('div', { className: 'side-head' }, el('span', { className: 'letter', textContent: name }), el('div', { className: 'cut' }, el('strong', { className: 'cut', title: e.url, textContent: `${e.method} ${URL.parse(e.url)?.pathname ?? e.url}` }), el('span', { className: 'dim', textContent: `${e.status ?? e.error ?? 'No answer'} · ${dateTime(e.startedAt)}` })));
 function draw() {
   const page = $('compare');
-  if (sides.length < 2) return page.replaceChildren(empty('split', 'Compare two requests', 'Select two requests in Traffic with Ctrl, then right-click and choose Compare selected.', btn('Go to Traffic', () => showTab('traffic'), { className: 'btn primary' })));
+  if (sides.length < 2) return page.replaceChildren(empty('split', 'Compare two requests', keyLabel('Select two requests in Traffic with Ctrl, then right-click and choose Compare selected.'), btn('Go to Traffic', () => showTab('traffic'), { className: 'btn primary' })));
   const o = options(), [a, b] = sides, total = sections.reduce((n, s) => n + s.changes, 0), unified = prefs.compareView === 'unified';
   const toggle = (key, label, tip) => check(label, o[key], (on) => setOption({ [key]: on }), tip);
   const position = el('span', { className: 'dim position', role: 'status', textContent: total ? plural(total, 'difference') : 'No differences' });

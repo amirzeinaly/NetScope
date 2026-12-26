@@ -57,7 +57,7 @@ export function menu(items, at, from) {
   const node = el('div', { className: 'menu', role: 'menu' }, items.filter(Boolean).map((i) => i === '-' ? el('hr') : i.title ? el('h2', { textContent: i.title }) : el('button', {
     type: 'button', disabled: !!i.disabled, role: i.checked === undefined ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': i.checked === undefined ? undefined : String(i.checked), className: i.danger ? 'danger' : '',
     onclick() { const back = closeMenu(); back?.focus(); Promise.resolve().then(i.run).catch((err) => toast(err.message, { bad: true })); },
-  }, i.checked === undefined ? i.icon && icon(i.icon) : el('span', { className: 'tick' }, i.checked && icon('check')), i.label, i.key && el('kbd', { textContent: i.key }))));
+  }, i.checked === undefined ? i.icon && icon(i.icon) : el('span', { className: 'tick' }, i.checked && icon('check')), i.label, i.key && el('kbd', { textContent: keyLabel(i.key) }))));
   node.onkeydown = (e) => {
     const all = [...node.querySelectorAll('button:not(:disabled)')], n = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step) { e.preventDefault(); all.at((n + step + all.length) % all.length).focus(); }
@@ -74,7 +74,7 @@ let tip, tipTimer;
 const hideTip = () => { clearTimeout(tipTimer); tip?.remove(); tip = undefined; };
 const showTip = (target, wait) => { hideTip(); tipTimer = setTimeout(() => {
   if (!target.isConnected) return;
-  tip = el('div', { className: 'tip', role: 'tooltip', textContent: target.dataset.tip }, target.dataset.key && el('kbd', { textContent: target.dataset.key })); document.body.append(tip);
+  tip = el('div', { className: 'tip', role: 'tooltip', textContent: target.dataset.tip }, target.dataset.key && el('kbd', { textContent: keyLabel(target.dataset.key) })); document.body.append(tip);
   const r = target.getBoundingClientRect(), t = tip.getBoundingClientRect(), nav = target.classList.contains('nav');
   tip.style.left = `${nav ? r.right + 8 : Math.max(8, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 8))}px`;
   tip.style.top = `${nav ? r.top + r.height / 2 - t.height / 2 : r.bottom + t.height + 12 > innerHeight ? r.top - t.height - 6 : r.bottom + 6}px`;
@@ -99,6 +99,8 @@ export function drag(handle, move) {
     handle.addEventListener('pointermove', onMove); handle.addEventListener('lostpointercapture', end, { once: true });
   });
 }
+// Shortcuts are stored as Ctrl everywhere; on a Mac that key is ⌘.
+export const MAC = /Mac/.test(navigator.platform), keyLabel = (key) => MAC ? key.replace('Ctrl', '⌘') : key;
 export const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(`ns-${k}`)) ?? d; } catch { return d; } }, set(k, v) { try { if (v === undefined) localStorage.removeItem(`ns-${k}`); else localStorage.setItem(`ns-${k}`, JSON.stringify(v)); } catch { /* not remembered */ } } };
 export const size = (n) => n === undefined ? '' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(n < 102400 ? 1 : 0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
 export const time = (ms) => ms === undefined ? '' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} m ${Math.round(ms % 60_000 / 1000)} s`;

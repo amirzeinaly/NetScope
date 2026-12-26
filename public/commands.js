@@ -1,6 +1,6 @@
 // Every command once: the palette lists them and the keyboard runs them.
 import { openProtoFiles } from './protobuf-view.js';
-import { $, el, icon, toast } from './ui.js';
+import { $, el, icon, keyLabel, MAC, toast } from './ui.js';
 import { letter, prefs, remember } from './lib.js';
 import { closeInspector, current, currentViewer, toggleInspector, toggleLayout, toggleMaximize, toggleSplit } from './inspector.js';
 import { copySnippet, editAndResend, resend } from './actions.js';
@@ -20,7 +20,7 @@ import { openInsights } from './insights.js';
 import { activeSession, addMarker, createWorkspace, exportSession, exportWorkspace, importSession, importWorkspace, newSession } from './sessions.js';
 import { editFocus, editNote, setFocus } from './traffic.js';
 
-const MAC = /Mac/.test(navigator.platform), RECENT = 5;
+const RECENT = 5;
 const one = () => picked().length === 1 ? picked()[0] : undefined, http = () => one()?.kind === 'http' && !one().held, onTraffic = () => currentTab() === 'traffic';
 const traffic = (work) => () => { showTab('traffic'); return work(); };
 const command = (id, group, title, iconName, run, { key, when = () => true } = {}) => ({ id, group, title, icon: iconName, run, key, when });
@@ -45,7 +45,7 @@ useKeys();
 export function setKey(id, key) {
   const taken = key && (COMMANDS.find((c) => c.id !== id && c.key === key)?.title ?? OTHER_KEYS[key]);
   if (taken) throw new Error(`${key} is already used for “${taken}”`);
-  if (key && !/^Ctrl\+|^F\d+$/.test(key)) throw new Error('Use a combination with Ctrl, or a function key');
+  if (key && !/^Ctrl\+|^F\d+$/.test(key)) throw new Error(keyLabel('Use a combination with Ctrl, or a function key'));
   const { [id]: _, ...rest } = prefs.keys ?? {};
   remember({ keys: key === ORIGINAL[id] ? rest : { ...rest, [id]: key ?? '' } });
   useKeys();
@@ -74,7 +74,7 @@ export function openPalette() {
   let shown = [], at = 0;
   const back = document.activeElement;
   const row = (c, hits = []) => {
-    const enabled = c.when(), node = el('div', { className: 'command', role: 'option', id: `command-${c.id}`, 'aria-disabled': String(!enabled), onclick: () => choose(c), onmousemove: () => { const i = shown.findIndex((s) => s.node === node); if (i >= 0 && i !== at) { at = i; mark(); } } }, icon(c.icon), el('span', {}, [...c.title].map((letter, i) => hits.includes(i) ? el('b', { textContent: letter }) : letter)), c.key && el('kbd', { textContent: MAC ? c.key.replace('Ctrl', '⌘') : c.key }));
+    const enabled = c.when(), node = el('div', { className: 'command', role: 'option', id: `command-${c.id}`, 'aria-disabled': String(!enabled), onclick: () => choose(c), onmousemove: () => { const i = shown.findIndex((s) => s.node === node); if (i >= 0 && i !== at) { at = i; mark(); } } }, icon(c.icon), el('span', {}, [...c.title].map((letter, i) => hits.includes(i) ? el('b', { textContent: letter }) : letter)), c.key && el('kbd', { textContent: keyLabel(c.key) }));
     if (enabled) shown.push({ c, node });
     return node;
   };

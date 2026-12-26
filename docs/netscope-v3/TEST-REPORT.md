@@ -1,6 +1,8 @@
-# Test report, 1.12.1
+# Test report, 1.13.0
 
-`npm test`: 112 tests, 112 passed.
+`npm test` on macOS: 112 tests, 111 passed, 1 skipped (no `python` command). Java was not checked, as `JAVA_HOME` was not set.
+
+New in 1.13.0, in the packaged Mac app on Apple Silicon: requests of curl, Git and Brave were captured, the terminal script passed its variables on, adb was found, ⌘ shortcuts worked, and the app stopped cleanly. Not tested: the position of the window buttons by eye, Intel Macs, and the Windows build of this version on Windows.
 
 New in 1.12.1, in the page with imported requests of 13 ms to 65 minutes and live sockets: the Time column was measured at six widths, with the domain tree open and closed. No time was cut or under its bar. Not Tested: a Time column that the user made very narrow.
 

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
@@ -55,6 +55,8 @@ const shQuote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
 // Windows treats HTTP_PROXY and http_proxy as one variable, so the lowercase copies are for other shells only.
 export const powershellCommand = (env) => Object.entries(env).filter(([k]) => k === k.toUpperCase()).map(([k, v]) => `$env:${k} = ${psQuote(v)}`).join('; ');
 export const bashCommand = (env) => `export ${Object.entries(env).map(([k, v]) => `${k}=${shQuote(v)}`).join(' ')}`;
+// Terminal on macOS runs a .command file in a new window. The shell that stays open keeps these variables.
+export const terminalScript = (env) => `#!/bin/bash\n${bashCommand(env)}\nclear\necho 'NetScope captures what you run in this window.'\nexec "$SHELL" -l\n`;
 
 export function dockerOptions({ port, dataDir }) {
   const inside = '/netscope', env = environment({ port, host: 'host.docker.internal', caFile: `${inside}/ca.pem`, bundleFile: `${inside}/bundle.pem`, trustStore: `${inside}/truststore.jks` });
@@ -97,7 +99,7 @@ export async function createComputer({ dataDir, caCert, openPort, proxyPort, fir
   return {
     info: () => ({
       browsers: BROWSERS.filter(browserPath).map(({ id, name }) => ({ id, name })),
-      canOpenTerminal: process.platform === 'win32',
+      platform: process.platform, canOpenTerminal: ['win32', 'darwin'].includes(process.platform),
       powershell: powershellCommand(terminalEnv), bash: bashCommand(terminalEnv), docker: dockerOptions({ port: relays.Docker.port, dataDir }),
     }),
     async openBrowser(id) {
@@ -108,6 +110,12 @@ export async function createComputer({ dataDir, caCert, openPort, proxyPort, fir
         `--ignore-certificate-errors-spki-list=${fingerprint}`, '--disable-quic', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-sync', 'about:blank']);
     },
     async openTerminal() {
+      if (process.platform === 'darwin') {
+        const file = at('NetScope.command');
+        writeFileSync(file, terminalScript(terminalEnv));
+        chmodSync(file, 0o700);
+        return launch('open', ['-a', 'Terminal', file]);
+      }
       if (process.platform !== 'win32') throw new Error('Copy the command into your own terminal instead');
       await launch('cmd.exe', ['/c', 'start', '"NetScope"', 'powershell.exe', '-NoExit', '-Command', '"Write-Host NetScope captures what you run in this window."'],
         { env: { ...process.env, ...terminalEnv }, windowsVerbatimArguments: true, windowsHide: true });

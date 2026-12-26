@@ -1,5 +1,5 @@
 import { Lines, prepare } from './json.js';
-import { copy, el, icon, iconBtn, menu, number, toast } from './ui.js';
+import { copy, el, icon, iconBtn, keyLabel, menu, number, toast } from './ui.js';
 import { letter, prefs, remember } from './lib.js';
 import { hint } from './convert.js';
 
@@ -270,5 +270,5 @@ export function viewerTools(viewer, { full, copyText = () => viewer.text }) {
   viewer.onLayout = () => { const shut = viewer.folded.size > 0, tip = shut ? 'Expand all' : 'Collapse all'; fold.hidden = viewer.format !== 'json' || viewer.lines.length < 3; fold.dataset.tip = tip; fold.setAttribute('aria-label', tip); fold.replaceChildren(icon(shut ? 'unfold' : 'fold')); };
   viewer.ready.then(viewer.onLayout);
   strip.openFind = open;
-  return { strip, buttons: [find, wrap, fold, el('button', { type: 'button', className: 'btn', 'data-tip': 'Copy all (Ctrl+C in the content)', onclick: () => copy(copyText(), 'All content copied') }, icon('copy'), 'Copy'), iconBtn('max', 'Full screen', full, { 'data-key': 'Esc to leave' })] };
+  return { strip, buttons: [find, wrap, fold, el('button', { type: 'button', className: 'btn', 'data-tip': keyLabel('Copy all (Ctrl+C in the content)'), onclick: () => copy(copyText(), 'All content copied') }, icon('copy'), 'Copy'), iconBtn('max', 'Full screen', full, { 'data-key': 'Esc to leave' })] };
 }
