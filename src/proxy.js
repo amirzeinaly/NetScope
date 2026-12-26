@@ -14,6 +14,7 @@ import { applyEdits, compileRule, transform } from './rules.js';
 import { evaluate } from '../public/conditions.js';
 import { nextStep } from './scenario.js';
 import { createSimulation } from './simulate.js';
+import { grpcStatus } from './protobuf.js';
 import { applyRules, intercept, rulesFor } from './websocket.js';
 
 const MAX_ENTRIES = 100_000;
@@ -55,7 +56,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     id: e.id, n: e.n, kind: e.kind, method: e.method, url: e.url, status: e.status, error: e.error,
     startedAt: e.startedAt, duration: e.duration, size: e.response?.size,
     statusText: e.statusText, protocol: e.protocol, requestSize: e.request?.size, data: e.data, mocked: e.mocked, edited: e.edited, held: e.held, aborted: e.aborted, fp: e.fp,
-    blocked: e.blocked, simulated: e.simulated, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String([e.response.headers['content-type'] ?? ''].flat()[0]),
+    grpc: grpcStatus(e.response), blocked: e.blocked, simulated: e.simulated, pinned: e.pinned, imported: e.imported, source: e.source, type: e.response && String([e.response.headers['content-type'] ?? ''].flat()[0]),
   });
   const changed = (e) => { onEvent({ type: 'entry', entry: summary(e) }); onSave(e, record); };
   // What is written to disk. A body is handed over once, as it never changes without being replaced.
@@ -64,7 +65,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
       const m = e[part];
       if (!m) return undefined;
       if (m.body?.length && m.saved !== m.body) { bodies[part] = m.body; m.saved = m.body; }
-      return { headers: shown(m.headers), raw: m.raw, size: m.size };
+      return { headers: shown(m.headers), raw: m.raw, trailers: m.trailers, size: m.size };
     };
     const detail = { request: bare('request'), response: bare('response'), messages: e.messages, phases: phasesOf(e) };
     return { id: e.id, n: e.n, started: e.startedAt, summary: JSON.stringify({ ...summary(e), held: undefined }), detail: JSON.stringify(detail), bodies };
@@ -110,7 +111,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
     const body = (await msg.body.getDecodedBuffer().catch(() => undefined)) ?? msg.body.buffer;
     // mockttp hands over an empty body when it is above the limit.
     const announced = Number(msg.headers['content-length']) || 0, skipped = !body.length && announced > maxBodySize;
-    return { headers: msg.headers, raw: msg.rawHeaders, body: skipped ? undefined : body, size: skipped ? announced : body.length };
+    return { headers: msg.headers, raw: msg.rawHeaders, trailers: Object.keys(msg.trailers ?? {}).length ? msg.trailers : undefined, body: skipped ? undefined : body, size: skipped ? announced : body.length };
   }
   function replace(entry, part, msg) {
     forget(entry[part]);
@@ -466,7 +467,7 @@ export async function createProxy({ ca, port, onEvent = () => {}, canHold = () =
 
   function view(msg) {
     if (!msg) return undefined;
-    const { headers, raw, body, size } = msg, base = { headers: shown(headers), raw: raw?.filter(([k]) => !k.startsWith(':')), size };
+    const { headers, raw, trailers, body, size } = msg, base = { headers: shown(headers), raw: raw?.filter(([k]) => !k.startsWith(':')), trailers, size };
     if (!body) return { ...base, unavailable: true };
     if (!isUtf8(body)) return { ...base, binary: true };
     return body.length > INLINE_BYTES ? { ...base, large: true } : { ...base, text: body.toString() };

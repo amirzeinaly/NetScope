@@ -2,7 +2,7 @@
 import { templateOf } from './schema.js';
 
 export function percentile(sorted, p) { return sorted.length ? sorted[Math.max(0, Math.ceil(p / 100 * sorted.length) - 1)] : undefined; }
-const isCall = (e) => e.kind === 'http' || e.kind === 'ws', bad = (e) => !e.aborted && (!!e.error || e.status >= 400), done = (e) => !!e.status && !bad(e) && !e.aborted, waiting = (e) => !e.status && !e.error && !e.blocked && !e.aborted;
+const isCall = (e) => e.kind === 'http' || e.kind === 'ws', bad = (e) => !e.aborted && (!!e.error || e.status >= 400 || e.grpc?.code > 0), done = (e) => !!e.status && !bad(e) && !e.aborted, waiting = (e) => !e.status && !e.error && !e.blocked && !e.aborted;
 const sum = (list, pick) => list.reduce((n, e) => n + (pick(e) ?? 0), 0);
 
 export function summarize(list, duplicateIds = new Set()) {

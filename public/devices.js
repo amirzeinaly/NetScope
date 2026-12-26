@@ -13,8 +13,9 @@ const manual = () => el('ol', { className: 'steps' }, el('li', { textContent: 'N
 
 async function connect(d, packages) {
   toast(packages?.length ? 'Setting up the chosen apps. If the device asks to allow a VPN, accept it there.' : 'Installing the certificate and setting the proxy…', { ms: 5000 });
-  const { cert } = await call('POST', 'connect', { serial: d.serial, packages });
+  const { cert, direct } = await call('POST', 'connect', { serial: d.serial, packages });
   toast(cert === 'system' ? 'Connected. Force stop your app and reopen it.' : 'Connected, but the certificate must be installed by hand', { bad: cert !== 'system', ms: 5000 });
+  if (!direct) toast('Apps that ignore the system proxy, such as sockets opened with Ktor CIO, stay hidden: that needs root.', { bad: true, ms: 9000 });
   await renderDevices();
 }
 async function chooseApps(d) {

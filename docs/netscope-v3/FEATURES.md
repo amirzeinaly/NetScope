@@ -23,7 +23,8 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 16 | WebSocket inspector | In Progress | Reconnect history. Single frames are Blocked: the library joins them |
 | 17 | GraphQL | Tested | |
 | 17 | Server-sent events | In Progress | Shown when the stream has ended, not live |
-| 17 | gRPC, Protocol Buffers | Pending | |
+| 17 | Protocol Buffers, with `.proto` files or by field number | Tested | WebSocket messages are not decoded. No descriptor sets |
+| 17 | gRPC, gRPC-Web | In Progress | Over TLS only, streams shown when they have ended |
 | 17 | HTTP/2 stream IDs, HTTP/3 | Blocked | mockttp does not report stream IDs and does not support HTTP/3 |
 | 18 | Environments, variables, secrets | In Progress | Autocomplete only in the address of Send |
 | 19 | MCP server, 19 tools | Tested | HTTP on loopback. No stdio |

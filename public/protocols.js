@@ -1,6 +1,7 @@
 // Reads what is inside ordinary HTTP and WebSocket traffic: GraphQL, server-sent events and channels of messages. Pure functions.
 import { parseExact, typeOf } from './diff.js';
 import { cellText } from './convert.js';
+import { templateOf } from './schema.js';
 
 /* GraphQL */
 export function graphQl({ method, url, request, response }) {
@@ -52,3 +53,9 @@ export function readMessage(text) {
 }
 const first = (o, names) => { for (const n of names) if (Object.hasOwn(o, n) && ['string', 'number'].includes(typeOf(o[n])) && cellText(o[n]).length <= 80) return cellText(o[n]); return undefined; };
 export function messageRate(list, seconds = 1) { const out = new Map(); for (const m of list) { const k = Math.floor(m.at / 1000 / seconds); out.set(k, (out.get(k) ?? 0) + 1); } if (!out.size) return []; const keys = [...out.keys()], from = Math.min(...keys), to = Math.max(...keys), step = Math.max(1, Math.ceil((to - from + 1) / 80)); return Array.from({ length: Math.ceil((to - from + 1) / step) }, (_, i) => { let count = 0; for (let k = 0; k < step; k++) count += out.get(from + i * step + k) ?? 0; return { at: (from + i * step) * seconds * 1000, count, seconds: step * seconds }; }); }
+
+/* Protocol Buffers */
+export const isGrpc = (type = '') => /^application\/grpc\b/i.test(type);
+export const isProtobuf = (type = '') => isGrpc(type) || /[/.+-](x-)?protobuf\b|x-google-protobuf/i.test(type);
+// Where the message type that the user chose for an endpoint is kept.
+export const protobufKey = (method, url, part) => { const u = URL.parse(url); return `${method} ${u?.host ?? ''}${templateOf(u?.pathname ?? '')} ${part}`; };

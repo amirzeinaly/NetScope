@@ -5,6 +5,7 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkDuplicates } from '../public/duplicates.js';
 import { checkRedaction } from '../public/redact.js';
+import { checkProtobuf } from './protobuf.js';
 import { checkTemplate } from '../public/schema.js';
 import { activeEnvironment, checkEnvironments, hostAllowed, layers, namesIn, resolve } from '../public/variables.js';
 import { checkRules } from './rules.js';
@@ -23,7 +24,7 @@ const text = (v, what, max = 200) => { const s = String(v ?? '').trim(); if (!s)
 // Notes, tags and settings of a workspace. Each is checked before it is stored, and only known ones are accepted.
 const record = (v) => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Invalid data'); return v; }, array = (v) => { if (!Array.isArray(v)) throw new Error('Invalid data'); return v; };
 export const DOCS = {
-  environments: checkEnvironments, mcp: checkMcp, simulation: checkSimulation, duplicates: checkDuplicates, redaction: checkRedaction, notes: record, tags: record, bookmarks: record, searches: array, focus: record, extensions: record, schemas: record, explorer: record, compare: record,
+  environments: checkEnvironments, mcp: checkMcp, simulation: checkSimulation, duplicates: checkDuplicates, redaction: checkRedaction, protobuf: checkProtobuf, notes: record, tags: record, bookmarks: record, searches: array, focus: record, extensions: record, schemas: record, explorer: record, compare: record,
   templates: (v) => Object.fromEntries(Object.entries(record(v)).map(([host, list]) => [host, array(list).map(checkTemplate)])),
 };
 

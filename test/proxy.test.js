@@ -15,7 +15,7 @@ import { androidCertName } from '../src/ca.js';
 import { bashCommand, createComputer, dockerOptions, environment, powershellCommand } from '../src/computer.js';
 import { hasCert, parsePackages, readState } from '../src/android.js';
 import { applyFirewall } from '../src/firewall.js';
-import { createPorts, createTunnel } from '../src/ports.js';
+import { answerDns, createPorts, createTunnel } from '../src/ports.js';
 import { createProxy } from '../src/proxy.js';
 import { checkRules } from '../src/rules.js';
 import { SNIPPETS } from '../public/snippets.js';
@@ -458,9 +458,21 @@ test('tunnels other apps without decrypting or recording', async () => {
   assert.equal(proxy.list().length, 0);
 });
 
+test('answers name lookups of an emulator', async () => {
+  const ask = (type) => Buffer.from([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 97, 4, 116, 101, 115, 116, 0, 0, type, 0, 1, 0, 0, 41]);
+  const names = [], found = async (name) => { names.push(name); return ['10.1.2.3']; };
+  const answer = await answerDns(ask(1), found);
+  assert.deepEqual([names, answer.readUInt16BE(0), answer.readUInt16BE(6), answer.readUInt16BE(10), [...answer.subarray(-4)]], [['a.test'], 0x1234, 1, 0, [10, 1, 2, 3]]);
+  assert.equal((await answerDns(ask(28), found)).readUInt16BE(6), 0);
+  assert.equal((await answerDns(ask(1), async () => { throw new Error('unknown'); }))[3] & 15, 3);
+  assert.equal(await answerDns(Buffer.from([1, 2, 3]), found), null);
+  assert.equal(await answerDns(Buffer.concat([ask(1).subarray(0, 12), Buffer.alloc(8, 200)]), found), null);
+});
+
 test('builds firewall rules from numbers only, and reads packages and old state', () => {
   const script = applyFirewall([{ uid: 10229, port: 8878 }], 8877);
   assert.match(script, /--uid-owner 10229 -d 127\.0\.0\.1 --dport 8877 -j REDIRECT --to-ports 8878/);
+  assert.match(applyFirewall([{ uid: 10000, last: 19999, port: 8877 }], 8877), /--uid-owner 10000-19999 ! -d 127\.0\.0\.0\/8 --dport 443 -j REDIRECT --to-ports 8877/);
   assert.ok(!applyFirewall([{ uid: '1; reboot', port: 1 }], 1).includes('reboot'));
   assert.deepEqual(parsePackages('package:cash.bit24.stage uid:10229\r\npackage:android uid:1000\npackage:a.b uid:10300,1010300\n'),
     [{ name: 'cash.bit24.stage', uid: 10229 }, { name: 'a.b', uid: 10300 }]);

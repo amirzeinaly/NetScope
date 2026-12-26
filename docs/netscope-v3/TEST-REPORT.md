@@ -1,6 +1,15 @@
-# Test report, 1.3.0
+# Test report, 1.4.0
 
-`npm test`: 97 tests, 97 passed.
+`npm test`: 103 tests, 103 passed.
+
+New in 1.4.0, on `emulator-5554`:
+
+- A Ktor CIO 3.6.0 client, run with the user ID of `cash.bit24.stage`, opened the stage WebSocket. Before the change nothing was captured. After it the handshake, both messages and the close were.
+- The sockets of the app itself: Not Tested. The installed build crashes in a Compose `Scaffold` after its start screen.
+- gRPC with `@grpc/grpc-js` over TLS: a single answer, a server stream and an error, with and without gzip. Without TLS it fails.
+- Not Tested: a rooted phone, client and two-way streams, the light theme of the Protobuf tab.
+
+The rest of this report is from 1.3.0.
 
 | File | Covers |
 |---|---|

@@ -5,7 +5,7 @@ import { docs } from './docs-state.js';
 const endpointOf = (e) => { const p = e.path.split('?')[0]; return templateOf(p, docs.templates?.[e.host]); };
 const UNITS = { ms: 1, s: 1000, m: 60_000, b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
 const FLAGS = {
-  failed: (e) => e.failed, error: (e) => e.failed, tls: (e) => e.kind === 'tls', tunnel: (e) => e.kind === 'tunnel', ws: (e) => e.kind === 'ws', mocked: (e) => !!e.mocked, edited: (e) => !!e.edited, blocked: (e) => !!e.blocked,
+  failed: (e) => e.failed, error: (e) => e.failed, tls: (e) => e.kind === 'tls', tunnel: (e) => e.kind === 'tunnel', ws: (e) => e.kind === 'ws', grpc: (e) => /^application\/grpc\b/i.test(e.type ?? ''), mocked: (e) => !!e.mocked, edited: (e) => !!e.edited, blocked: (e) => !!e.blocked,
   duplicate: (e) => !!e.repeats && e.repeats.kind !== 'similar' && e.repeats.kind !== 'polling', repeated: (e) => !!e.repeats, cancelled: (e) => !!e.aborted, tagged: (e) => !!e.tags?.length, noted: (e) => !!e.note, simulated: (e) => !!e.simulated,
   pinned: (e) => !!e.pinned, imported: (e) => !!e.imported, paused: (e) => !!e.held, pending: (e) => e.group === 'Pending', redirect: (e) => e.redirect, slow: (e) => e.duration >= 1000,
 };

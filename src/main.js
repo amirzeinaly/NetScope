@@ -9,7 +9,8 @@ import { createAndroid } from './android.js';
 import { loadCA } from './ca.js';
 import { createComputer } from './computer.js';
 import { checkNetwork, networkOptions } from './network.js';
-import { createPorts, createTunnel } from './ports.js';
+import { describeProtobuf } from './protobuf.js';
+import { createDns, createPorts, createTunnel } from './ports.js';
 import { createProxy } from './proxy.js';
 import { createDevice } from './device.js';
 import { createMcp } from './mcp.js';
@@ -66,7 +67,7 @@ let spaces;
 const problem = (e) => broadcast({ type: 'notice', text: e.message, bad: true });
 const proxy = await createProxy({ ca, network, port: PROXY_PORT, onEvent: broadcast, canHold: () => wss.clients.size > 0, sourceOf: ports.sourceOf, onSave: (e, describe) => spaces?.store.save(e, describe, (e.response?.size ?? 0) + (e.request?.size ?? 0)), expand: (text, url) => spaces?.expand(text, url) ?? text, onDelete: (ids) => { spaces?.store.remove(ids).catch(problem); } }).catch(portTaken);
 const android = createAndroid({
-  dataDir, caCert: ca.cert, port: PROXY_PORT, proxyPort: PROXY_PORT, tunnelPort: await createTunnel(), openPort: ports.open,
+  dataDir, caCert: ca.cert, port: PROXY_PORT, proxyPort: PROXY_PORT, tunnelPort: await createTunnel(), dnsPort: await createDns(), openPort: ports.open,
   // adb can't read inside the desktop app's archive, so this file is kept next to it.
   helperApk: join(root.replace(/app\.asar$/, 'app.asar.unpacked'), 'companion', 'netscope-helper.apk'),
 });
@@ -83,6 +84,11 @@ const mcp = createMcp({ spaces, proxy, android, version, token: spaces.token });
 const api = {
   'GET /api/state': () => ({ entries: proxy.list(), ...spaces.state(), network, proxyPort: PROXY_PORT, paused: proxy.isPaused() }),
   'GET /api/entry': async (_, query) => await spaces.detail(query.get('id')) ?? null,
+  'GET /api/protobuf': async (_, query) => {
+    const id = query.get('id'), entry = await spaces.detail(id);
+    if (!entry) throw new Error('This request is gone');
+    return describeProtobuf(entry, (part) => proxy.body(id, part), spaces.docs.protobuf);
+  },
   'GET /api/devices': () => android.devices(),
   'GET /api/computer': () => computer.info(),
   'POST /api/browser': ({ id }) => computer.openBrowser(id),

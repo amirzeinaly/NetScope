@@ -1,3 +1,5 @@
+import dgram from 'node:dgram';
+import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import net from 'node:net';
 
@@ -65,5 +67,38 @@ export async function createTunnel() {
     socket.on('close', () => out.destroy());
   });
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  return server.address().port;
+}
+
+const DNS_HEADER = 12, TYPE_A = 1, NOT_FOUND = 3, TTL_SECONDS = 30;
+
+// The answer to one DNS question, with the addresses `resolve` finds. Only IPv4 addresses are answered; other types get
+// an empty answer, which makes apps fall back to IPv4.
+export async function answerDns(query, resolve) {
+  if (query.length < DNS_HEADER + 5 || query.readUInt16BE(4) !== 1) return null;
+  const labels = [];
+  let at = DNS_HEADER;
+  for (; query[at]; at += query[at] + 1) labels.push(query.toString('latin1', at + 1, at + 1 + query[at]));
+  if (at + 5 > query.length) return null;
+  const found = query.readUInt16BE(at + 1) === TYPE_A ? await resolve(labels.join('.')).catch(() => null) : [];
+  const head = Buffer.from(query.subarray(0, at + 5));
+  head.writeUInt16BE(0x8180 | (found ? 0 : NOT_FOUND), 2);
+  head.writeUInt16BE(found?.length ?? 0, 6);
+  head.writeUInt32BE(0, 8);
+  const answers = (found ?? []).map((ip) => Buffer.from([0xc0, DNS_HEADER, 0, TYPE_A, 0, 1, 0, 0, 0, TTL_SECONDS, 0, 4, ...ip.split('.').map(Number)]));
+  return Buffer.concat([head, ...answers]);
+}
+
+// An emulator often can't look up names that only this computer knows, such as those of a company network. The system
+// proxy hides that, but an app that ignores the proxy looks names up itself and would give up before connecting.
+export async function createDns() {
+  const server = dgram.createSocket('udp4');
+  const resolve = async (name) => (await lookup(name, { all: true, family: 4 })).map((a) => a.address);
+  server.on('message', async (query, from) => {
+    const answer = await answerDns(query, resolve);
+    if (answer) server.send(answer, from.port, from.address, () => {});
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).bind(0, '127.0.0.1', resolve));
+  server.on('error', () => {});
   return server.address().port;
 }

@@ -1,3 +1,10 @@
+# NetScope 1.4.0
+
+- Fixed: WebSockets and other connections of apps that ignore the system proxy (Ktor CIO, Flutter) were missing when a whole rooted device or emulator was connected. They are captured now.
+- Fixed: such apps could not find servers of a company network on an emulator. This computer answers the emulator's name lookups while it is connected.
+- New: Protobuf tab for Protobuf and gRPC, with your `.proto` files or by field number, message by message, with the gRPC status.
+- New: a gRPC call that failed counts as an error in the list and in Insights. For gRPC-Web the status is only shown in the Protobuf tab. Filter with `is:grpc`.
+
 # NetScope 1.3.0
 
 New: Compare, Insights, API Explorer with schema history, Sessions on disk, Workspaces, Environments, Code generator, Bug reports, Scenarios, Network simulation, Logcat, Live device screen, Data tools, Replay, Global search, MCP server, Extensions, Privacy settings, request tabs, custom shortcuts.

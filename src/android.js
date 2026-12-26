@@ -24,6 +24,8 @@ const TMP = '/data/local/tmp';
 const DONE = 'NETSCOPE_OK';
 const HELPER = 'dev.netscope.helper';
 const FIRST_APP_UID = 10_000;
+// shortcut: apps of the first user only, add the 10xxxxx ranges when a work profile has to be captured.
+const LAST_APP_UID = 19_999;
 const CONSENT_TIMEOUT = 60_000;
 
 export async function adb(args) {
@@ -79,7 +81,7 @@ export function parsePackages(output) {
     .map(([, name, uid]) => ({ name, uid: Number(uid) }));
 }
 
-export function createAndroid({ dataDir, caCert, port, openPort, proxyPort, tunnelPort, helperApk }) {
+export function createAndroid({ dataDir, caCert, port, openPort, proxyPort, tunnelPort, dnsPort, helperApk }) {
   const certName = androidCertName(caCert);
   const certs = new Map(), open = new Map();
   // Remembers how to undo each device's changes on disk, so a killed process can still be undone on the next start.
@@ -167,8 +169,8 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
     save(serial);
   }
 
-  // Without `chosen` the whole device is captured. With it only those apps are: through the firewall on a rooted
-  // device, which also catches apps that ignore the proxy, and otherwise through the helper app.
+  // Without `chosen` the whole device is captured, with it only those apps. On a rooted device the firewall also
+  // catches apps that ignore the proxy. Without root that is not possible, and chosen apps need the helper app.
   async function connect(serial, chosen = []) {
     const device = (await this.devices()).find((d) => d.serial === serial && d.status === 'device');
     if (!device) throw new Error('Device not found');
@@ -176,7 +178,7 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
     const known = chosen.length ? await packages(serial) : [];
     const apps = chosen.map((name) => known.find((p) => p.name === name) ?? (() => { throw new Error(`App not found: ${name}`); })())
       .filter((app, i, all) => all.findIndex((x) => x.uid === app.uid) === i);
-    const root = await rootPrefix(serial), firewall = apps.length > 0 && root !== undefined, helper = apps.length > 0 && !firewall;
+    const root = await rootPrefix(serial), firewall = root !== undefined, helper = apps.length > 0 && !firewall;
     const cert = await installCert(serial, root);
     certs.set(serial, cert);
 
@@ -184,9 +186,10 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
     const previous = /^[\w.-]+:[1-9]\d*$/.test(current) ? current : null;
     const source = { serial, device: device.model.replaceAll('_', ' ') };
     const routes = [
-      { on: port, to: firewall ? tunnelPort : proxyPort, source: helper && apps.length === 1 ? { ...source, app: apps[0].name } : source },
+      { on: port, to: firewall && apps.length ? tunnelPort : proxyPort, source: helper && apps.length === 1 ? { ...source, app: apps[0].name } : source },
       ...(firewall ? apps.map((app, i) => ({ on: port + 1 + i, to: proxyPort, source: { ...source, app: app.name } })) : []),
     ];
+    const names = serial.startsWith('emulator-') ? dnsPort : undefined;
     // Saved before anything changes, so that every step below can be undone.
     save(serial, { previous, devicePorts: routes.map((r) => r.on), firewall, helper, apps: apps.map((a) => a.name) });
     try {
@@ -196,14 +199,22 @@ nsenter --mount=/proc/${'$'}{Z%% *}/ns/mnt -- cat $DIR/${certName} 2>/dev/null |
         open.get(serial).push(relay);
         await adb(['-s', serial, 'reverse', `tcp:${on}`, `tcp:${relay.port}`]);
       }
-      if (firewall) await runAsRoot(serial, root, 'firewall', applyFirewall(apps.map((app, i) => ({ uid: app.uid, port: port + 1 + i })), port));
+      let direct = firewall;
+      if (firewall && apps.length) await runAsRoot(serial, root, 'firewall', applyFirewall(apps.map((app, i) => ({ uid: app.uid, port: port + 1 + i })), port, names));
+      // The system proxy still catches most apps, so a device whose firewall can't do this is connected without it.
+      else if (firewall) {
+        await runAsRoot(serial, root, 'firewall', applyFirewall([{ uid: FIRST_APP_UID, last: LAST_APP_UID, port }], port, names)).catch(async () => {
+          direct = false;
+          await runAsRoot(serial, root, 'firewall', removeFirewall);
+        });
+      }
       if (helper) await startHelper(serial, apps);
       else await shell(serial, `settings put global http_proxy 127.0.0.1:${port}`);
+      return { cert, helper, direct };
     } catch (e) {
       await disconnect(serial).catch(() => {});
       throw e;
     }
-    return { cert, helper };
   }
 
   return {

@@ -3,7 +3,9 @@ import { area, bodyPath, call, download, field, headersToText, line, prefs, reme
 import { pretty } from './json.js';
 import { METHOD_COLOR, SLOW, statusOf, TLS_ERRORS, TYPES, VERY_SLOW } from './entry.js';
 import { messageView } from './messages.js';
-import { formatGraphQl, graphQl, parseEvents } from './protocols.js';
+import { formatGraphQl, graphQl, isProtobuf, parseEvents } from './protocols.js';
+import { protobufPane } from './protobuf-view.js';
+import { docs } from './docs.js';
 import { openGenerator } from './generate.js';
 import { openEndpoint } from './explorer.js';
 import { jsonQuery, jsonTable } from './tools.js';
@@ -128,8 +130,10 @@ export function toggleInspector() { if (!prefs.solo) return closeInspector(); re
 export const focusInspector = () => { if (prefs.solo) toggleInspector(); panes.querySelector('.content')?.focus(); };
 
 /* Tabs */
+// Some servers send Protobuf without saying so. It is only offered there to someone who added .proto files.
+const hasProtobuf = () => [full.request, full.response].some((m) => m && (isProtobuf(mimeOf(m)) || (m.binary && docs.protobuf?.files.length > 0 && ['', 'application/octet-stream'].includes(mimeOf(m)))));
 const usual = () => entry.kind === 'http' && !entry.held;
-const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Headers'] : entry.kind === 'ws' ? ['Messages', 'Request', 'Headers'] : entry.kind === 'http' ? [...TABS, ...(full?.id === entry.id && graphQl(full) ? ['GraphQL'] : []), ...(full?.id === entry.id && /text\/event-stream/.test(entry.type ?? '') && full.response?.text ? ['Events'] : [])] : ['Details'];
+const tabNames = () => entry.held && entry.kind === 'http' ? ['Edit', 'Headers'] : entry.kind === 'ws' ? ['Messages', 'Request', 'Headers'] : entry.kind === 'http' ? [...TABS, ...(full?.id === entry.id && graphQl(full) ? ['GraphQL'] : []), ...(full?.id === entry.id && /text\/event-stream/.test(entry.type ?? '') && full.response?.text ? ['Events'] : []), ...(full?.id === entry.id && hasProtobuf() ? ['Protobuf'] : [])] : ['Details'];
 const activeTab = () => { const names = tabNames(), wanted = usual() ? prefs.tab : special; return names.includes(wanted) ? wanted : names[0]; };
 export function openTab(name) {
   if (!entry || !tabNames().includes(name)) return;
@@ -177,7 +181,7 @@ function hex(bytes) {
   return lines.join('\n') + (bytes.length > HEX_BYTES ? `\n… ${size(bytes.length - HEX_BYTES)} more, save the body to see all of it` : '');
 }
 // Loads what is not at hand yet and puts the view in its place, unless the user has moved on.
-function later(pane, bar, work) {
+export function later(pane, bar, work) {
   const holder = say('clock', 'Loading…'), mine = version;
   work.then((parts) => { if (mine === version && holder.isConnected) holder.replaceWith(...parts.filter((p) => p !== bar)); }).catch((err) => { if (holder.isConnected) holder.replaceWith(say('alert', 'Could not load the body', err.message, btn('Try again', reload))); });
   return [bar, holder];
@@ -328,7 +332,7 @@ function events() {
   draw();
   return [el('div', { className: 'sub' }, el('input', { className: 'field', placeholder: 'Search events', 'aria-label': 'Search events', oninput: (e) => draw(e.target.value) }), el('span', { className: 'dim small', textContent: `${all.length} events. A stream is shown once it has ended.` }), el('div', { className: 'tools' }, iconBtn('download', 'Save as JSON', () => saveFile('events.json', JSON.stringify(all, null, 2))))), out];
 }
-const PANES = { Response: response, Request: request, Headers: headers, Timing: () => timing(entry, full.phases), Details: details, Edit: editor, Messages: messages, GraphQL: graphql, Events: events };
+const PANES = { Response: response, Request: request, Headers: headers, Timing: () => timing(entry, full.phases), Details: details, Edit: editor, Messages: messages, GraphQL: graphql, Events: events, Protobuf: (pane) => protobufPane(pane, entry) };
 
 /* Panel layout */
 const work = $('traffic'), divider = document.querySelector('.divider'), SPLIT = [22, 78], EVEN = { x: 53.7, y: 50 };
