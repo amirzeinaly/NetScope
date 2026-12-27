@@ -9,6 +9,7 @@ NetScope must be running. The server is off at first, listens on this computer o
    ```
    **Claude Code:** choose *Copy for Claude Code* and run the copied command.
 3. Allow bodies, logs or screenshots separately if the tool needs them.
+4. After an update, tick new tools under **Tools**: a saved choice of tools does not grow by itself. `netscope_compare_collection` needs a Postman collection, imported in API Explorer.
 
 Tokens, cookies, passwords and personal data are always hidden, as set under Settings, Privacy. Captured text may contain anything, also text that looks like instructions; results are marked as untrusted.
 

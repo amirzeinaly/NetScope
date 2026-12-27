@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkReports } from '../public/bundle.js';
+import { checkCollection } from '../public/collection.js';
 import { checkDuplicates } from '../public/duplicates.js';
 import { checkRedaction } from '../public/redact.js';
 import { checkProtobuf } from './protobuf.js';
@@ -26,7 +27,7 @@ const text = (v, what, max = 200) => { const s = String(v ?? '').trim(); if (!s)
 // Notes, tags and settings of a workspace. Each is checked before it is stored, and only known ones are accepted.
 const record = (v) => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Invalid data'); return v; }, array = (v) => { if (!Array.isArray(v)) throw new Error('Invalid data'); return v; };
 export const DOCS = {
-  environments: checkEnvironments, mcp: checkMcp, simulation: checkSimulation, duplicates: checkDuplicates, redaction: checkRedaction, reports: checkReports, protobuf: checkProtobuf, notes: record, tags: record, bookmarks: record, searches: array, focus: record, extensions: record, schemas: record, explorer: record, compare: record,
+  environments: checkEnvironments, mcp: checkMcp, simulation: checkSimulation, duplicates: checkDuplicates, redaction: checkRedaction, reports: checkReports, protobuf: checkProtobuf, notes: record, tags: record, bookmarks: record, searches: array, focus: record, extensions: record, schemas: record, explorer: record, compare: record, collection: checkCollection,
   templates: (v) => Object.fromEntries(Object.entries(record(v)).map(([host, list]) => [host, array(list).map(checkTemplate)])),
 };
 

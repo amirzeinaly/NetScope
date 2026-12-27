@@ -1,6 +1,6 @@
 // The API Explorer: endpoints seen in traffic or imported files, what they answer, and how that changes over time.
 import { $, btn, el, icon, iconBtn, menu, number, toast } from './ui.js';
-import { area, call, field, line, openDialog, prefs, remember, saveFile } from './lib.js';
+import { area, call, field, line, openDialog, pickJson, prefs, remember, saveFile } from './lib.js';
 import { bytes, check, count, dateTime, empty, head, loading, ms, pick, plural, table, tabs } from './kit.js';
 import { endpoints } from './stats.js';
 import { diffEndpoint, LEVELS, nullable, pathParameters, patternOf, toJsonSchema, typesOf } from './schema.js';
@@ -8,6 +8,7 @@ import { isService } from './services.js';
 import { openGenerator } from './generate.js';
 import { compare } from './compare.js';
 import { openApi, postman } from './codegen.js';
+import { differences, itemsFor, matchCollection, readCollection } from './collection.js';
 import { createRedactor } from './redact.js';
 import { docs, onDoc, saveDoc, saveItem } from './docs.js';
 import { allEntries, reveal, showOnly } from './traffic.js';
@@ -120,6 +121,31 @@ async function baselineAll(list) {
 
 function examples(r) { const known = new Map(allEntries().map((e) => [e.id, e])), items = r.ids.map((id) => known.get(id)).filter(Boolean).toReversed(); return [table({ label: 'Calls', rows: items, columns: [{ id: 'at', label: 'Time', value: (e) => e.startedAt, show: (e) => dateTime(e.startedAt) }, { id: 'status', label: 'Status', value: (e) => e.status, show: (e) => el('span', { className: e.failed ? 'bad' : 'ok', textContent: e.status ?? e.group }) }, { id: 'url', label: 'URL', cls: 'mono wide', value: (e) => e.path }, { id: 'duration', label: 'Time', num: true, value: (e) => e.duration, show: (e) => ms(e.duration) }, { id: 'size', label: 'Size', num: true, value: (e) => e.size, show: (e) => bytes(e.size) }], onOpen: (e) => reveal(e.id) })]; }
 
+/* A Postman collection next to the traffic */
+const importCollection = () => pickJson('.json,application/json', async (json) => { const c = readCollection(json); await saveDoc('collection', c); chosen = undefined; draw(); toast(`${plural(c.items.length, 'request')} imported from ${c.name}. Only names and types were kept.`, { ms: 5000 }); });
+const collectionMenu = () => [{ label: 'Compare all', icon: 'split', run: () => { chosen = undefined; draw(); } }, { label: 'Import another…', icon: 'code', run: importCollection }, { label: 'Remove', icon: 'trash', run: async () => { const old = docs.collection; await saveDoc('collection', null); toast('Collection removed', { undo: () => saveDoc('collection', old) }); } }];
+const collectionButton = () => btn([icon('code'), 'Collection…'], (e) => docs.collection ? menu(collectionMenu(), undefined, e.currentTarget) : importCollection(), { 'data-tip': docs.collection ? docs.collection.name : 'Import a Postman collection and see what calls leave out' });
+// What a rule changed is neither what the sender meant nor what the server answered.
+const honest = (r) => { const known = new Map(allEntries().map((e) => [e.id, e])); return r.ids.filter((id) => { const e = known.get(id); return e && !e.mocked && !e.edited; }); };
+const LEVEL = { Warning: 'warn', Informational: 'dim' };
+async function collectionTab(r) {
+  if (!docs.collection) return [empty('code', 'No collection yet', 'Import a Postman collection to see which parameters calls leave out.', btn('Import collection…', importCollection, { className: 'btn primary' }))];
+  const items = itemsFor(docs.collection, r, docs.templates), ids = honest(r);
+  if (!items.length) return [empty('code', 'Not in the collection', `${docs.collection.name} has no request for this endpoint.`)];
+  if (!ids.length) return [empty('code', 'Nothing to compare', 'All calls were mocked or edited.')];
+  const seen = await fetchShapes(ids);
+  return [items.length > 1 && el('p', { className: 'warn', textContent: 'Several requests of the collection fit this endpoint. Each is compared.' }), ...items.flatMap((item) => [el('h2', { dir: 'auto', textContent: item.name }), table({ label: 'Differences from the collection', rows: differences(item, seen), none: 'No differences', sort: { id: 'level' }, columns: [{ id: 'level', label: 'Importance', value: (c) => Object.keys(LEVEL).indexOf(c.level), show: (c) => el('span', { className: LEVEL[c.level], textContent: c.level }) }, { id: 'from', label: 'Sender', value: (c) => c.from }, { id: 'where', label: 'In', value: (c) => c.where }, { id: 'path', label: 'Name', cls: 'mono wide', value: (c) => c.path }, { id: 'kind', label: 'Difference', value: (c) => c.kind }, { id: 'note', label: 'Note', value: (c) => c.note ?? '' }] })]), el('p', { className: 'dim', textContent: 'A difference may also mean that the collection is out of date.' })];
+}
+async function collectionOverview() {
+  const found = matchCollection(docs.collection, rows, docs.templates), list = [];
+  for (const { item, matches } of found) {
+    const missing = new Set();
+    for (const { endpoint } of matches) { const ids = honest(endpoint); if (ids.length) for (const d of differences(item, await fetchShapes(ids))) if (d.level === 'Warning') missing.add(`${d.from}: ${d.path} (${d.where}, ${d.kind.toLowerCase()})`); }
+    list.push({ item, row: matches[0]?.endpoint, calls: matches.reduce((n, m) => n + m.endpoint.count, 0), missing: [...missing] });
+  }
+  return [el('h2', { dir: 'auto', textContent: docs.collection.name }), el('p', { className: 'dim', textContent: `${number(list.filter((x) => x.row).length)} of ${plural(list.length, 'request')} captured` }), table({ label: 'Requests of the collection', rows: list, sort: { id: 'missing', down: true }, onOpen: (x) => { if (!x.row) return toast('No call to this endpoint was captured yet'); tab = 'Collection'; select(x.row); }, columns: [{ id: 'method', label: 'Method', value: (x) => x.item.method }, { id: 'path', label: 'Path', cls: 'mono wide', value: (x) => x.item.path }, { id: 'name', label: 'Name', value: (x) => x.item.name }, { id: 'calls', label: 'Calls', num: true, value: (x) => x.calls }, { id: 'missing', label: 'Check', value: (x) => x.missing.length, show: (x) => el('span', { className: x.missing.length ? 'warn' : 'dim', title: x.missing.join('\n'), textContent: x.missing.length ? `${x.missing[0]}${x.missing.length > 1 ? ` +${x.missing.length - 1}` : ''}` : x.row ? 'OK' : 'Not captured' }) }] })];
+}
+
 /* Export */
 async function collect(list) {
   const out = [], known = new Map(allEntries().map((e) => [e.id, e]));
@@ -155,18 +181,24 @@ let drawing = 0, relist;
 async function drawDetail() {
   const box = $('explorer').querySelector('.detail'), r = chosen, run = ++drawing;
   if (!box) return;
-  if (!r) return box.replaceChildren(empty('code', 'Choose an endpoint', 'Its parameters, schema, versions and calls are shown here.'));
-  const content = tab === 'Schema' ? schemaView() : tab === 'Changes' ? await changes(r).catch((e) => [empty('alert', 'Could not compare', e.message)]) : tab === 'Calls' ? examples(r) : overview(r);
+  if (!r) {
+    if (!docs.collection) return box.replaceChildren(empty('code', 'Choose an endpoint', 'Its parameters, schema, versions and calls are shown here.'));
+    box.replaceChildren(loading());
+    const all = await collectionOverview().catch((e) => [empty('alert', 'Could not compare', e.message)]);
+    if (run === drawing) box.replaceChildren(el('div', { className: 'stack' }, all));
+    return;
+  }
+  const content = tab === 'Schema' ? schemaView() : tab === 'Changes' ? await changes(r).catch((e) => [empty('alert', 'Could not compare', e.message)]) : tab === 'Calls' ? examples(r) : tab === 'Collection' ? await collectionTab(r).catch((e) => [empty('alert', 'Could not compare', e.message)]) : overview(r);
   if (run !== drawing) return;
-  box.replaceChildren(el('div', { className: 'detail-head' }, el('span', { className: `verb ${r.method}`, textContent: r.method }), el('h2', { className: 'mono cut', textContent: r.path, title: r.path }), (about(r.id).tags ?? []).map((t) => el('span', { className: 'tag', textContent: t })), el('span', { className: 'grow' }), iconBtn('pin', about(r.id).favorite ? 'Remove from favorites' : 'Add to favorites', () => note(r.id, { favorite: !about(r.id).favorite }), { 'aria-pressed': String(!!about(r.id).favorite) }), iconBtn('edit', 'Notes and tags', () => editNotes(r)), iconBtn('code', 'Edit path template', () => editTemplate(r)), el('button', { type: 'button', className: 'btn', onclick: (e) => menu(exportItems([r]), undefined, e.currentTarget) }, icon('download'), 'Export'), btn('Show in Traffic', () => { showOnly(r.ids, `${r.method} ${r.path}`); showTab('traffic'); })), actionsFor(r), tabs('Endpoint', ['Overview', 'Schema', 'Changes', 'Calls'], tab, (v) => { tab = v; drawDetail(); }), el('div', { className: 'stack' }, content));
+  box.replaceChildren(el('div', { className: 'detail-head' }, el('span', { className: `verb ${r.method}`, textContent: r.method }), el('h2', { className: 'mono cut', textContent: r.path, title: r.path }), (about(r.id).tags ?? []).map((t) => el('span', { className: 'tag', textContent: t })), el('span', { className: 'grow' }), iconBtn('pin', about(r.id).favorite ? 'Remove from favorites' : 'Add to favorites', () => note(r.id, { favorite: !about(r.id).favorite }), { 'aria-pressed': String(!!about(r.id).favorite) }), iconBtn('edit', 'Notes and tags', () => editNotes(r)), iconBtn('code', 'Edit path template', () => editTemplate(r)), el('button', { type: 'button', className: 'btn', onclick: (e) => menu(exportItems([r]), undefined, e.currentTarget) }, icon('download'), 'Export'), btn('Show in Traffic', () => { showOnly(r.ids, `${r.method} ${r.path}`); showTab('traffic'); })), actionsFor(r), tabs('Endpoint', ['Overview', 'Schema', 'Changes', 'Collection', 'Calls'], tab, (v) => { tab = v; drawDetail(); }), el('div', { className: 'stack' }, content));
 }
 function draw() {
   const page = $('explorer'), list = visible(), top = page.querySelector('.tree')?.scrollTop ?? 0, set = (k) => (v) => { filter[k] = v; draw(); }, all = (label, pickOf) => [['', label], ...new Set(rows.map(pickOf))];
-  if (!rows.length) return page.replaceChildren(empty('code', 'No endpoints yet', 'Endpoints are taken from captured requests and imported HAR files.', btn('Go to Traffic', () => showTab('traffic'), { className: 'btn primary' })));
+  if (!rows.length) return page.replaceChildren(empty('code', 'No endpoints yet', 'Endpoints are taken from captured requests and imported HAR files.', el('div', { className: 'bar' }, btn('Go to Traffic', () => showTab('traffic'), { className: 'btn primary' }), collectionButton())));
   const total = el('span', { className: 'dim', textContent: plural(list.length, 'endpoint') }), tools = new Set(rows.map((r) => r.host).filter(isHidden)).size;
   const search = el('input', { className: 'field', placeholder: 'Search endpoints, notes and tags', 'aria-label': 'Search endpoints', value: filter.text, oninput: (e) => { filter.text = e.target.value; drawList(visible()); } }), box = el('div', { className: 'tree' });
   const asTable = prefs.explorerView === 'table', drawList = (items) => box.replaceChildren(...asTable ? [table({ label: 'Endpoints', rows: items, sort: { id: 'path' }, onOpen: select, columns: [{ id: 'method', label: 'Method', value: (r) => r.method }, { id: 'path', label: 'Path', cls: 'mono wide', value: (r) => r.path, show: (r) => `${r.path}` }, { id: 'host', label: 'Host', value: (r) => r.host }, { id: 'count', label: 'Calls', num: true, value: (r) => r.count }, { id: 'average', label: 'Average', num: true, value: (r) => r.average, show: (r) => ms(r.average) }, { id: 'failed', label: 'Errors', num: true, value: (r) => r.failed }, { id: 'drift', label: 'Changes', num: true, value: (r) => drift.get(r.id)?.length ?? 0, show: (r) => driftMark(r) ?? '' }] })] : items.length ? tree(items) : [el('p', { className: 'dim none', textContent: filter.changed ? 'No changes since the baselines' : 'No endpoints match' })]);
-  page.replaceChildren(el('div', { className: 'toolbar2' }, search, pick('Method', all('All methods', (r) => r.method), filter.method, set('method')), pick('Host', all('All hosts', (r) => r.host), filter.host, set('host')), pick('Status', [['', 'All statuses'], ['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']], filter.status, set('status')), check('Favorites', filter.favorite, set('favorite')), (drift.size > 0 || filter.changed) && check(`Changed (${drift.size})`, filter.changed, set('changed')), tools > 0 && check(`Tools (${tools})`, !!prefs.explorerServices, (v) => { remember({ explorerServices: v }); draw(); }, 'Hosts of analytics, crash reports and the system'), !asTable && pick('Order', Object.entries(ORDERS).map(([k, [label]]) => [k, label]), prefs.explorerOrder ?? 'name', (v) => { remember({ explorerOrder: v }); draw(); }), el('span', { className: 'grow' }), total, tabs('View', [['tree', 'Tree'], ['table', 'Table']], asTable ? 'table' : 'tree', (v) => { remember({ explorerView: v }); draw(); }), btn([icon('clock'), 'Watch…'], () => baselineAll(visible()), { 'data-tip': 'Save baselines and be told when an answer changes' }), el('button', { type: 'button', className: 'btn', onclick: (e) => menu(exportItems(visible()), undefined, e.currentTarget) }, icon('download'), 'Export')), el('div', { className: 'explorer-body' }, box, el('section', { className: 'detail', 'aria-label': 'Endpoint' })));
+  page.replaceChildren(el('div', { className: 'toolbar2' }, search, pick('Method', all('All methods', (r) => r.method), filter.method, set('method')), pick('Host', all('All hosts', (r) => r.host), filter.host, set('host')), pick('Status', [['', 'All statuses'], ['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']], filter.status, set('status')), check('Favorites', filter.favorite, set('favorite')), (drift.size > 0 || filter.changed) && check(`Changed (${drift.size})`, filter.changed, set('changed')), tools > 0 && check(`Tools (${tools})`, !!prefs.explorerServices, (v) => { remember({ explorerServices: v }); draw(); }, 'Hosts of analytics, crash reports and the system'), !asTable && pick('Order', Object.entries(ORDERS).map(([k, [label]]) => [k, label]), prefs.explorerOrder ?? 'name', (v) => { remember({ explorerOrder: v }); draw(); }), el('span', { className: 'grow' }), total, tabs('View', [['tree', 'Tree'], ['table', 'Table']], asTable ? 'table' : 'tree', (v) => { remember({ explorerView: v }); draw(); }), collectionButton(), btn([icon('clock'), 'Watch…'], () => baselineAll(visible()), { 'data-tip': 'Save baselines and be told when an answer changes' }), el('button', { type: 'button', className: 'btn', onclick: (e) => menu(exportItems(visible()), undefined, e.currentTarget) }, icon('download'), 'Export')), el('div', { className: 'explorer-body' }, box, el('section', { className: 'detail', 'aria-label': 'Endpoint' })));
   relist = () => { const at = box.scrollTop, items = visible(); drawList(items); total.textContent = plural(items.length, 'endpoint'); box.scrollTop = at; };
   drawList(list);
   box.scrollTop = top;
@@ -175,4 +207,4 @@ function draw() {
 export async function showExplorer() { rows = endpoints(allEntries(), { templates: docs.templates }); if (chosen) chosen = rows.find((r) => r.id === chosen.id); draw(); sessions = (await call('GET', 'sessions').catch(() => [])).filter((s) => s.requests); if (chosen) select(chosen); }
 // Opens the endpoint of a captured request.
 export async function openEndpoint(e, at = 'Overview') { tab = at; rows = endpoints(allEntries(), { templates: docs.templates }); chosen = rows.find((r) => r.ids.includes(e.id)); showTab('explorer'); }
-export function initExplorer() { keepWatching(); onDoc('schemas', () => { seen = ''; }); for (const key of ['explorer', 'schemas', 'templates']) onDoc(key, () => { if (currentTab() === 'explorer') { if (key === 'templates') showExplorer(); else draw(); } }); }
+export function initExplorer() { keepWatching(); onDoc('schemas', () => { seen = ''; }); for (const key of ['explorer', 'schemas', 'templates', 'collection']) onDoc(key, () => { if (currentTab() === 'explorer') { if (key === 'templates') showExplorer(); else draw(); } }); }

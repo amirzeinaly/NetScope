@@ -15,7 +15,7 @@ Status: **Tested** (automated test or checked in the running app), **Implemented
 | 9 | Rule builder: nested conditions, JSON edits, limit, log, conflicts, test | Tested | The preview does not cover WebSocket rules |
 | 10 | Scenarios with 9 templates | Tested | Export and import go through rules |
 | 11 | Code generator, 26 outputs | Tested | Kotlin was compiled; JS, TS, JSON and Python were parsed. PHP and Go: Not Tested, no compiler here |
-| 12 | API Explorer with 5 exports, actions on an endpoint, warnings when an answer changes | Tested | HTTP only: WebSocket channels and GraphQL operations are not listed. No comparison with an OpenAPI file |
+| 12 | API Explorer with 5 exports, actions on an endpoint, warnings when an answer changes | Tested | HTTP only: WebSocket channels and GraphQL operations are not listed. Compares calls with an imported Postman collection (v2.x, one per workspace), not with an OpenAPI file |
 | 13 | Schema versions and changes | Tested | |
 | 14 | Sessions on disk, crash recovery, markers, limits, what was on while recording | Tested | |
 | 15 | Visual replay | In Progress | Recordings are listed but not played in step |

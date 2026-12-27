@@ -1,6 +1,8 @@
-# Test report, 1.13.1
+# Test report, 1.14.0
 
-`npm test` on macOS: 113 tests, 112 passed, 1 skipped (no `python` command). Java was not checked, as `JAVA_HOME` was not set.
+`npm test` on Windows: 120 tests, 120 passed. Java was not checked, as `JAVA_HOME` was not set.
+
+New in 1.14.0, in the page on Windows with a made-up collection and local requests: the overview, the Collection tab and the menu. The MCP tool was tested with the official client. Not tested: choosing the file in the page, a real team's collection, and the packaged app beyond its build.
 
 New in 1.13.1, in the page on macOS: `⌘F` went from Devices to the search in Traffic, and `⌘⇧F` opened Search everything. Not tested: the same keys on Windows.
 

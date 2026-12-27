@@ -36,7 +36,7 @@ test('is off, and closed to browsers and strangers', async () => {
   assert.equal((await post({})).status, 401);
   await assert.rejects(connect('wrong'));
   client = await connect();
-  assert.equal((await client.listTools()).tools.length, 19);
+  assert.equal((await client.listTools()).tools.length, 20);
   assert.ok((await client.listTools()).tools.every((t) => t.inputSchema.type === 'object' && t.annotations.readOnlyHint));
 });
 test('lists in pages, filters, and hides what is sensitive', async () => {
@@ -88,4 +88,16 @@ test('only offers the tools the user leaves on, and logs each use', async () => 
   assert.ok(log.length > 10 && log.some((l) => l.error));
   await api('POST', 'mcp/token', {});
   await assert.rejects(connect());
+});
+test('compares calls with the imported collection, without its values', async () => {
+  await allow({ enabled: true });
+  client = await connect((await api('GET', 'mcp')).token);
+  await assert.rejects(use('netscope_compare_collection'), /No collection/);
+  const { readCollection } = await import('../public/collection.js');
+  const saved = await api('POST', 'doc', { key: 'collection', value: { ...readCollection({ info: { name: 'Lite' }, item: [{ name: 'User', request: { method: 'GET', url: { raw: '{{base}}/users/:id', query: [{ key: 'per_page', value: 'topsecret' }] } } }, { name: 'Never', request: { method: 'POST', url: '{{base}}/never', body: { mode: 'raw', raw: '{"a":"topsecret"}' } } }] }), auth: 'topsecret' } });
+  const got = await use('netscope_compare_collection'), [user, never] = got.items;
+  assert.ok(!JSON.stringify([saved, got]).includes('topsecret'));
+  assert.deepEqual([got.total, user.captured[0].calls, never.captured, never.expected.body.schema.properties.a.type], [2, { 'This computer': 5 }, [], 'string']);
+  assert.deepEqual(user.captured[0].differences.filter((d) => d.where === 'Query').map((d) => [d.path, d.kind]), [['per_page', 'Not sent'], ['token', 'Not in the collection']]);
+  assert.equal((await use('netscope_compare_collection', { method: 'post' })).total, 1);
 });

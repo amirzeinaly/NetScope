@@ -1,3 +1,9 @@
+# NetScope 1.14.0
+
+- New: import a Postman collection (v2.x) in API Explorer and see which query parameters, form fields and body fields calls leave out, and which requests were never captured. Every sender is compared on its own, so what a website sends does not hide what an app leaves out.
+- Only names and types of a collection are kept. Values, headers, tokens and scripts are not stored.
+- New MCP tool `netscope_compare_collection` gives the same to Cursor and Claude Code. If you saved a choice of MCP tools before, tick it under MCP server, Tools.
+
 # NetScope 1.13.1
 
 - Fixed: `Ctrl+F` (`⌘F` on a Mac) opened Search everything instead of the search in Traffic, and `Ctrl+Shift+F` did nothing. If you had chosen your own shortcut for Focus search, choose it again.
