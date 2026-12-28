@@ -1,6 +1,8 @@
-# Test report, 1.14.0
+# Test report, 1.14.1
 
 `npm test` on Windows: 120 tests, 120 passed. Java was not checked, as `JAVA_HOME` was not set.
+
+New in 1.14.1, in the page on Windows with local requests: SVG with a size, with only a `viewBox` and with its own styles, the remembered view, and PNG, HTML and JSON as before. The portable app was started with a new profile. Not tested: the device screen, which shares styles with the image preview, and SVG sent with another content type.
 
 New in 1.14.0, in the page on Windows with a made-up collection and local requests: the overview, the Collection tab and the menu. The MCP tool was tested with the official client. Not tested: choosing the file in the page, a real team's collection, and the packaged app beyond its build.
 

@@ -52,7 +52,7 @@ export function openDialog(title, fields, submitText, onSubmit) {
 }
 
 // What the user prefers about the workspace, kept between runs. Never anything from the traffic itself.
-const DEFAULTS = { tab: 'Response', body: 'Pretty', part: 'Body', split: false, layout: 'side', solo: false, sidebar: true, wrap: false, textSize: 13, headerWrap: true, rawHeaders: false, closed: [], encoded: false, tls: 'group', follow: true, quick: 'all', filters: {}, recent: [] };
+const DEFAULTS = { tab: 'Response', body: 'Pretty', svg: 'Preview', part: 'Body', split: false, layout: 'side', solo: false, sidebar: true, wrap: false, textSize: 13, headerWrap: true, rawHeaders: false, closed: [], encoded: false, tls: 'group', follow: true, quick: 'all', filters: {}, recent: [] };
 export const prefs = { ...DEFAULTS, ...store.get('workspace', {}) };
 // On a Persian or other non-Latin keyboard, the key's place says which shortcut is meant.
 export const letter = (e) => (/^[ -~]*$/.test(e.key) ? e.key : e.code.replace(/^Key/, '')).toLowerCase();

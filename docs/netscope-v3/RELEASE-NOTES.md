@@ -1,3 +1,8 @@
+# NetScope 1.14.1
+
+- Fixed: an SVG response opened as its code. It now opens in Preview like other images. Pretty and Raw still show the code, and that choice is remembered for SVG alone.
+- Fixed: the preview of an image covered the buttons Pretty, Raw and Preview.
+
 # NetScope 1.14.0
 
 - New: import a Postman collection (v2.x) in API Explorer and see which query parameters, form fields and body fields calls leave out, and which requests were never captured. Every sender is compared on its own, so what a website sends does not hide what an app leaves out.

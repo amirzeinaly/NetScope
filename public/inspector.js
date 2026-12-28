@@ -227,7 +227,7 @@ function preview(part, mime, m) {
     img.onerror = () => { info.textContent = 'This image can’t be shown'; URL.revokeObjectURL(src); };
     img.src = src;
   }).catch((err) => { info.textContent = err.message; });
-  return el('div', { className: 'content empty preview' }, img, info);
+  return el('div', { className: 'content empty image-preview' }, img, info);
 }
 
 /* Response */
@@ -236,9 +236,10 @@ function response(pane) {
   const e = entry, m = full.response;
   if (!m) return e.error || e.blocked ? say('alert', 'No response', e.error ?? 'A rule ended this request.', btn('Resend', () => resend(e))) : say('clock', 'Waiting for the response', `${e.host} has not answered yet.`);
   const mime = mimeOf(m), canPreview = m.binary ? IMAGES.includes(mime) : previewable(mime), isJson = !m.binary && (/json/.test(mime) || /^\s*[[{]/.test(m.text ?? ''));
-  // Bytes have no formatted form, and an image is more useful than its bytes.
-  const view = m.binary ? (canPreview && !prefs.bytes ? 'Preview' : 'Raw') : (prefs.body === 'Preview' && !canPreview) || (JSON_VIEWS.includes(prefs.body) && !isJson) ? 'Pretty' : prefs.body;
-  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Response' }), segments([['Pretty', undefined, m.binary], ['Raw'], ['Preview', undefined, !canPreview], ...(isJson ? JSON_VIEWS.map((v) => [v]) : [])], view, (name) => { remember(m.binary ? { bytes: name === 'Raw' } : { body: name }); drawPanes(); }));
+  // Bytes have no formatted form, and an image is more useful than its bytes. SVG is an image in text, so its view is remembered apart from other text.
+  const key = IMAGES.includes(mime) ? 'svg' : 'body', chosen = prefs[key];
+  const view = m.binary ? (canPreview && !prefs.bytes ? 'Preview' : 'Raw') : (chosen === 'Preview' && !canPreview) || (JSON_VIEWS.includes(chosen) && !isJson) ? 'Pretty' : chosen;
+  const bar = el('div', { className: 'sub' }, isSplit() && el('span', { className: 'who', textContent: 'Response' }), segments([['Pretty', undefined, m.binary], ['Raw'], ['Preview', undefined, !canPreview], ...(isJson ? JSON_VIEWS.map((v) => [v]) : [])], view, (name) => { remember(m.binary ? { bytes: name === 'Raw' } : { [key]: name }); drawPanes(); }));
   if (!m.size) return [bar, say('check', e.status === 204 ? 'No content' : 'Empty response', e.status === 204 ? 'The server answered without a body, as status 204 says.' : 'The server answered without a body.')];
   return bodyView(pane, bar, 'response', view);
 }
